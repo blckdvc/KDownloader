@@ -207,8 +207,7 @@ impl Accounts {
 
     /// Whether a connected account can fetch this link.
     pub async fn has_account_for(&self, url: &str) -> bool {
-        let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        else {
+        let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)) else {
             return false;
         };
         for provider in Provider::ALL {
@@ -222,8 +221,7 @@ impl Accounts {
     /// Whether a link points at a file hoster, whichever accounts are connected.
     /// Real-Debrid's list is public and broad, and asking for it reveals no link.
     pub async fn is_known_hoster(&self, url: &str) -> bool {
-        let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-        else {
+        let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)) else {
             return false;
         };
         self.supports(Provider::RealDebrid, &host).await
@@ -345,10 +343,7 @@ impl Accounts {
         };
         let url = self.url(provider, &path);
         let request = if provider == Provider::UploadedPremiumLink {
-            self.http
-                .post(url)
-                .header(CONTENT_TYPE, FORM)
-                .body(format!("api_key={encoded}"))
+            self.http.post(url).header(CONTENT_TYPE, FORM).body(format!("api_key={encoded}"))
         } else {
             self.http.get(url).bearer_auth(key)
         };
@@ -390,11 +385,7 @@ impl Accounts {
             Provider::UploadedPremiumLink => {
                 let data = &body["data"];
                 let until = data["expire_date_timestamp"].as_u64();
-                Account {
-                    username: text(&data["username"]),
-                    premium: until.is_some_and(|t| t > now()),
-                    expires: until,
-                }
+                Account { username: text(&data["username"]), premium: until.is_some_and(|t| t > now()), expires: until }
             }
             Provider::Torbox => {
                 let data = &body["data"];
@@ -405,24 +396,14 @@ impl Accounts {
                 }
             }
             // The API is premium-only and exposes nothing about the account.
-            Provider::MegaDebrid => {
-                Account { username: "Application token".into(), premium: true, expires: None }
-            }
+            Provider::MegaDebrid => Account { username: "Application token".into(), premium: true, expires: None },
             Provider::Cocoleech => {
                 let until = body["expire_date"].as_str().and_then(parse_datetime);
-                Account {
-                    username: text(&body["username"]),
-                    premium: until.is_some_and(|t| t > now()),
-                    expires: until,
-                }
+                Account { username: text(&body["username"]), premium: until.is_some_and(|t| t > now()), expires: until }
             }
             Provider::Fakirdebrid => {
                 let until = body["premium_until"].as_u64().filter(|t| *t > 0);
-                Account {
-                    username: text(&body["username"]),
-                    premium: until.is_some_and(|t| t > now()),
-                    expires: until,
-                }
+                Account { username: text(&body["username"]), premium: until.is_some_and(|t| t > now()), expires: until }
             }
         })
     }
@@ -548,12 +529,7 @@ impl Accounts {
     }
 
     /// Some services generate links in the background.
-    async fn wait_delayed(
-        &self,
-        provider: Provider,
-        path: &str,
-        fields: &[(&str, &str)],
-    ) -> Result<String, ApiError> {
+    async fn wait_delayed(&self, provider: Provider, path: &str, fields: &[(&str, &str)]) -> Result<String, ApiError> {
         for _ in 0..DELAYED_POLLS {
             let wait = *self.delayed_wait.lock().unwrap();
             sleep(wait).await;
@@ -591,13 +567,7 @@ impl Accounts {
         parse(provider, request.send().await).await
     }
 
-    async fn post(
-        &self,
-        provider: Provider,
-        path: &str,
-        field: &str,
-        value: &str,
-    ) -> Result<Value, ApiError> {
+    async fn post(&self, provider: Provider, path: &str, field: &str, value: &str) -> Result<Value, ApiError> {
         let key = self.key(provider).ok_or_else(|| ApiError::Auth("not connected".into()))?;
         let (content_type, payload) = if provider == Provider::DebridLink {
             ("application/json", serde_json::json!({ field: value }).to_string())
@@ -616,12 +586,7 @@ impl Accounts {
     }
 
     /// A form POST whose credentials are in `path` or `fields`.
-    async fn post_form(
-        &self,
-        provider: Provider,
-        path: &str,
-        fields: &[(&str, &str)],
-    ) -> Result<Value, ApiError> {
+    async fn post_form(&self, provider: Provider, path: &str, fields: &[(&str, &str)]) -> Result<Value, ApiError> {
         if !matches!(provider, Provider::UploadedPremiumLink | Provider::MegaDebrid | Provider::Fakirdebrid) {
             let [(field, value)] = fields else {
                 return Err(ApiError::Failed("unexpected request".into()));
@@ -629,13 +594,8 @@ impl Accounts {
             return self.post(provider, path, field, value).await;
         }
         let form: Vec<String> = fields.iter().map(|(k, v)| format!("{k}={}", enc(v))).collect();
-        let resp = self
-            .http
-            .post(self.url(provider, path))
-            .header(CONTENT_TYPE, FORM)
-            .body(form.join("&"))
-            .send()
-            .await;
+        let resp =
+            self.http.post(self.url(provider, path)).header(CONTENT_TYPE, FORM).body(form.join("&")).send().await;
         parse(provider, resp).await
     }
 
@@ -644,17 +604,11 @@ impl Accounts {
     }
 }
 
-async fn parse(
-    provider: Provider,
-    resp: Result<reqwest::Response, reqwest::Error>,
-) -> Result<Value, ApiError> {
+async fn parse(provider: Provider, resp: Result<reqwest::Response, reqwest::Error>) -> Result<Value, ApiError> {
     // Several services take the key in the URL, so errors must not quote it.
     let resp = resp.map_err(|e| ApiError::Failed(format!("connection: {}", e.without_url())))?;
     let status = resp.status();
-    let bytes = resp
-        .bytes()
-        .await
-        .map_err(|e| ApiError::Failed(format!("read: {}", e.without_url())))?;
+    let bytes = resp.bytes().await.map_err(|e| ApiError::Failed(format!("read: {}", e.without_url())))?;
     let body: Value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
     if let Some(error) = api_error(provider, &body) {
         return Err(error);
@@ -753,11 +707,7 @@ fn api_error(provider: Provider, body: &Value) -> Option<ApiError> {
         }
         Provider::Cocoleech => {
             let message = body["message"].as_str().filter(|m| !m.is_empty())?.to_string();
-            Some(if message.starts_with("Incorrect") {
-                ApiError::Auth(message)
-            } else {
-                ApiError::Failed(message)
-            })
+            Some(if message.starts_with("Incorrect") { ApiError::Auth(message) } else { ApiError::Failed(message) })
         }
         Provider::Fakirdebrid => {
             if body["error"] != true {
@@ -802,8 +752,7 @@ fn delayed_id(data: &Value) -> Option<String> {
 
 /// Unix time of a `yyyy-MM-dd HH:mm:ss` UTC date.
 fn parse_datetime(value: &str) -> Option<u64> {
-    let parts: Vec<i64> =
-        value.split(['-', ' ', ':']).map(|p| p.parse().ok()).collect::<Option<_>>()?;
+    let parts: Vec<i64> = value.split(['-', ' ', ':']).map(|p| p.parse().ok()).collect::<Option<_>>()?;
     let [year, month, day, hour, minute, second] = parts[..] else { return None };
     // Days from civil date, from Howard Hinnant's algorithm.
     let y = if month <= 2 { year - 1 } else { year };
@@ -899,13 +848,8 @@ pub mod tests {
                         .unwrap_or_default();
                     let body = String::from_utf8_lossy(&raw).to_string();
                     mock.requests.lock().unwrap().push((path.clone(), auth, body));
-                    let (status, json) = mock
-                        .routes
-                        .lock()
-                        .unwrap()
-                        .get(&path)
-                        .cloned()
-                        .unwrap_or((404, "{}".to_string()));
+                    let (status, json) =
+                        mock.routes.lock().unwrap().get(&path).cloned().unwrap_or((404, "{}".to_string()));
                     let kind = if json.starts_with('<') { "text/html" } else { "application/json" };
                     let resp = format!(
                         "HTTP/1.1 {status} X\r\nContent-Type: {kind}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{json}",
@@ -934,8 +878,7 @@ pub mod tests {
             ("/unrestrict/link", 200, r#"{"filename":"a.rar","filesize":5,"chunks":8,"download":"https://dl/a.rar"}"#),
         ])
         .await;
-        let (provider, unlocked) =
-            accounts(Provider::RealDebrid, base).unlock_any(LINK).await.unwrap().unwrap();
+        let (provider, unlocked) = accounts(Provider::RealDebrid, base).unlock_any(LINK).await.unwrap().unwrap();
         assert_eq!(provider, Provider::RealDebrid);
         assert_eq!(
             unlocked,
@@ -950,7 +893,8 @@ pub mod tests {
     #[tokio::test]
     async fn alldebrid_unlocks_directly() {
         let (base, _) = mock_api(&[(
-            "/link/unlock", 200,
+            "/link/unlock",
+            200,
             r#"{"status":"success","data":{"link":"https://dl/b.zip","filename":"b.zip","filesize":9}}"#,
         )])
         .await;
@@ -982,7 +926,8 @@ pub mod tests {
     #[tokio::test]
     async fn premiumize_reads_the_first_content_entry() {
         let (base, _) = mock_api(&[(
-            "/transfer/directdl", 200,
+            "/transfer/directdl",
+            200,
             r#"{"status":"success","content":[{"path":"dir/d.mkv","size":12,"link":"https://dl/d.mkv"}]}"#,
         )])
         .await;
@@ -1012,10 +957,18 @@ pub mod tests {
     #[tokio::test]
     async fn uploadedpremiumlink_resolves_delayed_links() {
         let (base, mock) = mock_api(&[
-            ("/user", 200, r#"{"success":true,"data":{"username":"u","expire_date_timestamp":1999999999,
+            (
+                "/user",
+                200,
+                r#"{"success":true,"data":{"username":"u","expire_date_timestamp":1999999999,
               "hosters":[{"primary_domain":"rapidgator.net","alternatives_domain":["rg.to"],"status":"online"},
-                         {"primary_domain":"down.io","status":"offline"}]}}"#),
-            ("/generate_link_by_api", 200, r#"{"success":true,"data":{"filename":"g.bin","filesize":"33","maxchunks":4,"delayed":9}}"#),
+                         {"primary_domain":"down.io","status":"offline"}]}}"#,
+            ),
+            (
+                "/generate_link_by_api",
+                200,
+                r#"{"success":true,"data":{"filename":"g.bin","filesize":"33","maxchunks":4,"delayed":9}}"#,
+            ),
             ("/check_delayed_link", 200, r#"{"success":true,"data":{"status":2,"link":"https://dl/g.bin"}}"#),
         ])
         .await;
@@ -1024,7 +977,12 @@ pub mod tests {
         let (_, unlocked) = accounts.unlock_any("https://rg.to/file/a").await.unwrap().unwrap();
         assert_eq!(
             unlocked,
-            Unlocked { url: "https://dl/g.bin".into(), name: Some("g.bin".into()), size: Some(33), max_chunks: Some(4) }
+            Unlocked {
+                url: "https://dl/g.bin".into(),
+                name: Some("g.bin".into()),
+                size: Some(33),
+                max_chunks: Some(4)
+            }
         );
         assert_eq!(mock.requests.lock().unwrap().last().unwrap().2, "api_key=key&id=9");
         let account = accounts.verify(Provider::UploadedPremiumLink, "key").await.unwrap();
@@ -1052,7 +1010,11 @@ pub mod tests {
         let (base, mock) = mock_api(&[
             ("/m?action=getHostersList", 200, r#"{"hosters":[{"status":"up","domains":["rapidgator.net"]}]}"#),
             ("/m?action=getLink&token=key", 200, r#"{"response_code":"ok","debridLink":"\"https://dl/m.bin\""}"#),
-            ("/m?action=getUserHistory&token=key", 200, r#"{"response_code":"TOKEN_ERROR","response_text":"bad token"}"#),
+            (
+                "/m?action=getUserHistory&token=key",
+                200,
+                r#"{"response_code":"TOKEN_ERROR","response_text":"bad token"}"#,
+            ),
         ])
         .await;
         let accounts = accounts(Provider::MegaDebrid, format!("{base}/m"));
@@ -1066,8 +1028,16 @@ pub mod tests {
     #[tokio::test]
     async fn cocoleech_reads_download_and_expiry() {
         let (base, _) = mock_api(&[
-            ("/c/hosts-status", 200, r#"{"result":[{"host":"Rapidgator.net","status":"Online"},{"host":"down.io","status":"Offline"}]}"#),
-            ("/c?key=key&link=https%3A%2F%2Frapidgator%2Enet%2Ffile%2Fabc", 200, r#"{"status":"100","message":"","download":"https://dl/c.bin","chunks":"6"}"#),
+            (
+                "/c/hosts-status",
+                200,
+                r#"{"result":[{"host":"Rapidgator.net","status":"Online"},{"host":"down.io","status":"Offline"}]}"#,
+            ),
+            (
+                "/c?key=key&link=https%3A%2F%2Frapidgator%2Enet%2Ffile%2Fabc",
+                200,
+                r#"{"status":"100","message":"","download":"https://dl/c.bin","chunks":"6"}"#,
+            ),
             ("/c/info?key=key", 200, r#"{"status":"100","message":"Incorrect API key."}"#),
         ])
         .await;
@@ -1095,10 +1065,11 @@ pub mod tests {
         let shared = mock.clone();
         tokio::spawn(async move {
             sleep(Duration::from_millis(30)).await;
-            shared.routes.lock().unwrap().insert(
-                "/status".into(),
-                (200, r#"{"data":{"files_done":1,"link":"https://dl/f.bin"}}"#.into()),
-            );
+            shared
+                .routes
+                .lock()
+                .unwrap()
+                .insert("/status".into(), (200, r#"{"data":{"files_done":1,"link":"https://dl/f.bin"}}"#.into()));
         });
         let accounts = accounts(Provider::Fakirdebrid, base);
         assert!(accounts.unlock_any("https://down.io/x").await.is_none());
@@ -1131,7 +1102,8 @@ pub mod tests {
         assert_eq!(e, ApiError::Auth("bad_token".into()));
 
         let (base, _) = mock_api(&[(
-            "/link/unlock", 200,
+            "/link/unlock",
+            200,
             r#"{"status":"error","error":{"code":"LINK_HOST_NOT_SUPPORTED","message":"nope"}}"#,
         )])
         .await;
@@ -1139,7 +1111,8 @@ pub mod tests {
         assert_eq!(e, ApiError::Unsupported("nope".into()));
 
         let (base, _) = mock_api(&[(
-            "/transfer/directdl", 200,
+            "/transfer/directdl",
+            200,
             r#"{"status":"error","code":"service_limit_reached","message":"limit"}"#,
         )])
         .await;
@@ -1151,7 +1124,8 @@ pub mod tests {
         assert_eq!(e, ApiError::Unsupported("hostNotValid".into()));
 
         let (base, _) = mock_api(&[(
-            "/generate_link_by_api", 400,
+            "/generate_link_by_api",
+            400,
             r#"{"success":false,"data":{"message":"no","category_error":"UNSUPPORTED_HOSTER"}}"#,
         )])
         .await;
@@ -1161,11 +1135,9 @@ pub mod tests {
             .unwrap_err();
         assert_eq!(e, ApiError::Unsupported("no".into()));
 
-        let (base, _) = mock_api(&[(
-            "/generate.php?pin=key", 200,
-            r#"{"error":true,"code":"PIN_Invalid","message":"bad pin"}"#,
-        )])
-        .await;
+        let (base, _) =
+            mock_api(&[("/generate.php?pin=key", 200, r#"{"error":true,"code":"PIN_Invalid","message":"bad pin"}"#)])
+                .await;
         let e = accounts(Provider::Fakirdebrid, base).unlock(Provider::Fakirdebrid, LINK).await.unwrap_err();
         assert_eq!(e, ApiError::Auth("bad pin".into()));
     }
@@ -1205,19 +1177,22 @@ pub mod tests {
         assert!(account.premium && account.username == "ana" && account.expires.unwrap() > now());
 
         let (base, _) = mock_api(&[(
-            "/user", 200,
+            "/user",
+            200,
             r#"{"status":"success","data":{"user":{"username":"bo","isPremium":true,"premiumUntil":1999999999}}}"#,
         )])
         .await;
         let account = accounts(Provider::AllDebrid, base).verify(Provider::AllDebrid, "key").await.unwrap();
         assert_eq!(account.expires, Some(1999999999));
 
-        let (base, _) = mock_api(&[("/account/info", 200, r#"{"status":"success","customer_id":42,"premium_until":null}"#)]).await;
+        let (base, _) =
+            mock_api(&[("/account/info", 200, r#"{"status":"success","customer_id":42,"premium_until":null}"#)]).await;
         let account = accounts(Provider::Premiumize, base).verify(Provider::Premiumize, "key").await.unwrap();
         assert_eq!(account, Account { username: "42".into(), premium: false, expires: None });
 
         let (base, _) = mock_api(&[(
-            "/account/infos", 200,
+            "/account/infos",
+            200,
             r#"{"success":true,"value":{"username":"amy","accountType":2,"premiumLeft":0}}"#,
         )])
         .await;

@@ -5,8 +5,7 @@ use objc2::runtime::AnyObject;
 use objc2::{AllocAnyThread, MainThreadMarker};
 use objc2_app_kit::{
     NSApplication, NSBezierPath, NSColor, NSCompositingOperation, NSFont, NSFontAttributeName,
-    NSForegroundColorAttributeName, NSImage, NSImageNameApplicationIcon, NSImageView,
-    NSStringDrawing,
+    NSForegroundColorAttributeName, NSImage, NSImageNameApplicationIcon, NSImageView, NSStringDrawing,
 };
 use objc2_foundation::{NSDictionary, NSPoint, NSRect, NSSize, NSString};
 use std::time::Duration;
@@ -18,12 +17,14 @@ use crate::{direct, Shared};
 pub async fn dock_loop(shared: Shared, app: tauri::AppHandle) {
     let mut last: (String, String) = (String::new(), String::new());
     loop {
-        let snap = shared.session.stats_snapshot();
+        let snap = shared.session().stats_snapshot();
         let d = fmt(snap.download_speed.as_bytes() + direct::download_speed(&app));
         let u = fmt(snap.upload_speed.as_bytes());
         if (d.clone(), u.clone()) != last {
             last = (d.clone(), u.clone());
-            let idle = direct::download_speed(&app) == 0 && snap.download_speed.as_bytes() == 0 && snap.upload_speed.as_bytes() == 0;
+            let idle = direct::download_speed(&app) == 0
+                && snap.download_speed.as_bytes() == 0
+                && snap.upload_speed.as_bytes() == 0;
             let _ = app.run_on_main_thread(move || update(idle, &d, &u));
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
@@ -96,12 +97,9 @@ pub fn update(idle: bool, down: &str, up: &str) {
         let vw: &AnyObject = &white;
         let vg: &AnyObject = &green;
         let vb: &AnyObject = &blue;
-        let white_attrs: Retained<NSDictionary<NSString, AnyObject>> =
-            NSDictionary::from_slices(&[kf, kc], &[vf, vw]);
-        let green_attrs: Retained<NSDictionary<NSString, AnyObject>> =
-            NSDictionary::from_slices(&[kf, kc], &[vf, vg]);
-        let blue_attrs: Retained<NSDictionary<NSString, AnyObject>> =
-            NSDictionary::from_slices(&[kf, kc], &[vf, vb]);
+        let white_attrs: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[kf, kc], &[vf, vw]);
+        let green_attrs: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[kf, kc], &[vf, vg]);
+        let blue_attrs: Retained<NSDictionary<NSString, AnyObject>> = NSDictionary::from_slices(&[kf, kc], &[vf, vb]);
 
         let down_arrow = NSString::from_str("\u{2193}");
         let up_arrow = NSString::from_str("\u{2191}");
@@ -129,8 +127,7 @@ pub fn update(idle: bool, down: &str, up: &str) {
         let pill_y = 15.0;
         let pill = NSRect::new(NSPoint::new(pill_x, pill_y), NSSize::new(pill_w, pill_h));
         let radius = pill_h / 2.0;
-        let path =
-            NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius);
+        let path = NSBezierPath::bezierPathWithRoundedRect_xRadius_yRadius(pill, radius, radius);
         NSColor::colorWithCalibratedWhite_alpha(0.0, 0.52).setFill();
         path.fill();
 
@@ -140,17 +137,11 @@ pub fn update(idle: bool, down: &str, up: &str) {
 
         let dx = (128.0 - down_w) / 2.0;
         down_arrow.drawAtPoint_withAttributes(NSPoint::new(dx, down_y), Some(&green_attrs));
-        down_num.drawAtPoint_withAttributes(
-            NSPoint::new(dx + da.width + gap, down_y),
-            Some(&white_attrs),
-        );
+        down_num.drawAtPoint_withAttributes(NSPoint::new(dx + da.width + gap, down_y), Some(&white_attrs));
 
         let ux = (128.0 - up_w) / 2.0;
         up_arrow.drawAtPoint_withAttributes(NSPoint::new(ux, up_y), Some(&blue_attrs));
-        up_num.drawAtPoint_withAttributes(
-            NSPoint::new(ux + ua.width + gap, up_y),
-            Some(&white_attrs),
-        );
+        up_num.drawAtPoint_withAttributes(NSPoint::new(ux + ua.width + gap, up_y), Some(&white_attrs));
     }
     #[allow(deprecated)]
     image.unlockFocus();

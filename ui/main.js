@@ -638,6 +638,7 @@ async function openSettings(tab = "torrent") {
   $("s-rss").checked = !!s.rss_enabled; $("s-rssint").value = s.rss_interval_min ?? 15;
   $("s-port").value = s.listen_port ?? 51413; $("s-upnp").checked = s.upnp_enabled ?? true; $("s-utp").checked = !!s.utp_enabled; $("s-bind").value = s.bind_device || "";
   $("s-proxy").value = s.proxy_url || ""; $("s-blocklist").value = s.blocklist_url || ""; $("s-peers").value = s.peer_limit || ""; $("s-trackers").value = s.extra_trackers || ""; $("s-encryption").value = s.encryption || "preferred";
+  $("s-tray").checked = !!s.tray_icon; $("s-lang").value = s.language || "";
   $("s-extract").checked = !!s.torrent_extract; $("s-delete").checked = !!s.torrent_delete_archive; syncArchiveOptions();
   const fe = $("feeds"); fe.innerHTML = ""; (s.feeds || []).forEach((f) => fe.appendChild(feedRow(f)));
   showSettingsTab(tab);
@@ -660,16 +661,26 @@ async function saveSettings() {
     listen_port: Math.min(65535, Math.max(1, num("s-port") || 51413)), upnp_enabled: $("s-upnp").checked, utp_enabled: $("s-utp").checked, bind_device: val("s-bind"),
     proxy_url: val("s-proxy"), blocklist_url: val("s-blocklist"), peer_limit: num("s-peers"), extra_trackers: $("s-trackers").value.trim(), encryption: $("s-encryption").value,
     torrent_extract: $("s-extract").checked, torrent_delete_archive: $("s-extract").checked && $("s-delete").checked,
+    tray_icon: $("s-tray").checked, language: $("s-lang").value,
   };
-  const restartKeys = ["listen_port", "upnp_enabled", "utp_enabled", "bind_device", "proxy_url", "blocklist_url", "peer_limit", "extra_trackers", "encryption"];
-  const portChanged = settingsCache && restartKeys.some((k) => settings[k] !== settingsCache[k]);
+  const networkKeys = ["listen_port", "upnp_enabled", "utp_enabled", "bind_device", "proxy_url", "blocklist_url", "peer_limit", "extra_trackers", "encryption"];
+  const networkChanged = settingsCache && networkKeys.some((k) => settings[k] !== settingsCache[k]);
+  const save = $("modal-save");
+  const previous = settingsCache;
   try {
-    await invoke("save_settings", { settings }); settingsCache = settings; updateLimitsBadge(); updateDirLabel();
+    save.disabled = true;
+    // Reopening the session takes a few seconds: torrents pause and pick up again.
+    if (networkChanged) showNotice("Applying the network settings…");
+    const notices = await invoke("save_settings", { settings }); settingsCache = settings; updateLimitsBadge(); updateDirLabel();
     await window.ddSettings?.save();
     $("modal").hidden = true;
-    if (portChanged) showNotice("Network settings saved: restart KDownloader for them to take effect.");
+    // The window translates itself as it loads.
+    if ((settings.language || "") !== (previous?.language || "")) { location.reload(); return; }
+    if (notices?.length) showError(notices.join(" "));
+    else if (networkChanged) showNotice("Network settings applied.");
   }
   catch (e) { showError(e); }
+  finally { save.disabled = false; }
 }
 $("settings-btn").addEventListener("click", () => openSettings("torrent"));
 $("limits-badge").addEventListener("click", () => { openSettings(); $("s-gdown").select(); });

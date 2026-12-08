@@ -3,11 +3,13 @@ mod direct;
 mod dock;
 mod geo;
 mod handler;
+mod i18n;
 mod map;
 mod menu;
 mod migrate;
 mod platform;
 mod rss;
+mod tray;
 mod unpack;
 mod update;
 mod upnp;
@@ -23,8 +25,8 @@ use std::time::Duration;
 
 use librqbit::limits::LimitsConfig;
 use librqbit::{
-    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerMode, ListenerOptions, MseMode,
-    Session, SessionOptions, SessionPersistenceConfig,
+    AddTorrent, AddTorrentOptions, AddTorrentResponse, ListenerMode, ListenerOptions, MseMode, Session, SessionOptions,
+    SessionPersistenceConfig,
 };
 
 /// Fixed incoming port for peer connections (also UPnP-forwarded). A high
@@ -73,7 +75,7 @@ struct Settings {
     rss_enabled: bool,
     rss_interval_min: u32,
     feeds: Vec<Feed>,
-    // Network / connectivity (applied at session start — needs a restart)
+    // Network / connectivity (read at session start: the session is reopened when they change)
     listen_port: u16,
     upnp_enabled: bool,
     utp_enabled: bool,
@@ -95,6 +97,11 @@ struct Settings {
     torrent_extract: bool,
     /// Then delete them, which stops the torrent from seeding.
     torrent_delete_archive: bool,
+    /// An icon in the menu bar (the notification area on Windows and Linux),
+    /// which keeps the app running when its window is closed.
+    tray_icon: bool,
+    /// "en", "fr", or "" for the system's language.
+    language: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -124,6 +131,8 @@ impl Default for Settings {
             encryption: "preferred".into(),
             torrent_extract: false,
             torrent_delete_archive: false,
+            tray_icon: false,
+            language: String::new(),
         }
     }
 }
@@ -162,7 +171,14 @@ struct TMeta {
 
 #[derive(Clone)]
 pub struct Shared {
-    session: Arc<Session>,
+    /// Swapped for a new one when the network settings change.
+    session: Arc<std::sync::RwLock<Arc<Session>>>,
+    /// The folder the session was opened with, reused when it's reopened.
+    session_dir: PathBuf,
+    /// One network reload at a time.
+    reloading: Arc<tokio::sync::Mutex<()>>,
+    /// Our own UPnP forwarder, restarted with the session.
+    upnp: Arc<Mutex<Option<tauri::async_runtime::JoinHandle<()>>>>,
     cfg_dir: PathBuf,
     settings: Arc<Mutex<Settings>>,
     meta: Arc<Mutex<HashMap<String, TMeta>>>,
@@ -209,7 +225,7 @@ fn set_torrent_limits_on(handle: &librqbit::ManagedTorrent, down_kbps: u32, up_k
 /// Sets one torrent's own speed limits, in KiB/s; 0 removes a limit.
 #[tauri::command]
 async fn set_torrent_limits(state: State<'_, Shared>, id: u64, down_kbps: u32, up_kbps: u32) -> Result<(), String> {
-    let handle = state.session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
+    let handle = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     set_torrent_limits_on(&handle, down_kbps, up_kbps);
     {
         let mut m = state.meta.lock().map_err(|_| "lock".to_string())?;
@@ -223,7 +239,7 @@ async fn set_torrent_limits(state: State<'_, Shared>, id: u64, down_kbps: u32, u
 /// Marks one torrent to have its archives extracted, then deleted, when it finishes.
 #[tauri::command]
 fn set_delete_archive(state: State<'_, Shared>, id: u64, on: bool) -> Result<(), String> {
-    let handle = state.session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
+    let handle = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     state.meta.lock().map_err(|_| "lock".to_string())?.entry(hash_hex(&handle)).or_default().delete_archive = on;
     state.save_meta();
     Ok(())
@@ -255,6 +271,51 @@ fn sanitize_component(name: &str) -> String {
 }
 
 impl Shared {
+    fn session(&self) -> Arc<Session> {
+        self.session.read().unwrap_or_else(|e| e.into_inner()).clone()
+    }
+
+    /// Starts our UPnP forwarder for the current settings, stopping the previous one.
+    fn restart_upnp(&self) {
+        let (enabled, port, map_udp, dev) = match self.settings.lock() {
+            Ok(s) => (
+                s.upnp_enabled,
+                s.listen_port,
+                s.utp_enabled,
+                Some(s.bind_device.trim().to_string()).filter(|d| !d.is_empty()),
+            ),
+            Err(_) => return,
+        };
+        let Ok(mut slot) = self.upnp.lock() else { return };
+        if let Some(old) = slot.take() {
+            old.abort();
+        }
+        if enabled {
+            *slot = Some(tauri::async_runtime::spawn(upnp::run(self.http.clone(), port, dev, map_udp)));
+        }
+    }
+
+    /// Applies the network settings by reopening the session: librqbit reads
+    /// them only when a session starts. Torrents keep their state, as the old
+    /// session pauses them without recording it. Returns the notices to show.
+    async fn reload_network(&self) -> anyhow::Result<Vec<String>> {
+        let _one = self.reloading.lock().await;
+        let settings = self.settings.lock().map_err(|_| anyhow::anyhow!("lock"))?.clone();
+        let old = self.session();
+        old.stop().await;
+        drop(old);
+        // The old listener lets go of the port once its task has ended.
+        let (session, notices) = open_session(&self.cfg_dir, &self.session_dir, &settings, 5).await?;
+        *self.session.write().unwrap_or_else(|e| e.into_inner()) = session;
+        if let Ok(mut last) = self.last_up.lock() {
+            last.clear();
+        }
+        self.apply_limits();
+        self.apply_torrent_limits();
+        self.restart_upnp();
+        Ok(notices)
+    }
+
     fn settings_path(&self) -> PathBuf {
         self.cfg_dir.join("settings.json")
     }
@@ -276,7 +337,7 @@ impl Shared {
     /// Puts back each torrent's own limits, which librqbit forgets on restart.
     fn apply_torrent_limits(&self) {
         let Ok(meta) = self.meta.lock() else { return };
-        self.session.with_torrents(|it| {
+        self.session().with_torrents(|it| {
             for (_, handle) in it {
                 if let Some(m) = meta.get(&hash_hex(handle)) {
                     if m.down_kbps > 0 || m.up_kbps > 0 {
@@ -308,30 +369,23 @@ impl Shared {
         // Per-torrent save path wins; otherwise default to the *current*
         // download dir so a change takes effect immediately for new adds
         // (the session's start-up folder is only the fallback).
-        let output_folder = o.save_path.clone().filter(|s| !s.is_empty()).or_else(|| {
-            self.settings
-                .lock()
-                .ok()
-                .map(|s| s.download_dir.clone())
-                .filter(|s| !s.is_empty())
-        });
+        let output_folder = o
+            .save_path
+            .clone()
+            .filter(|s| !s.is_empty())
+            .or_else(|| self.settings.lock().ok().map(|s| s.download_dir.clone()).filter(|s| !s.is_empty()));
         AddTorrentOptions {
             paused: o.paused,
             only_files: o.only_files.clone(),
             overwrite: true,
             output_folder,
-            ratelimits: LimitsConfig {
-                download_bps: kbps_to_bps(o.down_kbps),
-                upload_bps: kbps_to_bps(o.up_kbps),
-            },
+            ratelimits: LimitsConfig { download_bps: kbps_to_bps(o.down_kbps), upload_bps: kbps_to_bps(o.up_kbps) },
             ..Default::default()
         }
     }
 
     async fn finish_add(&self, resp: AddTorrentResponse, o: &AddOpts) -> anyhow::Result<u64> {
-        let handle = resp
-            .into_handle()
-            .ok_or_else(|| anyhow::anyhow!("torrent could not be added"))?;
+        let handle = resp.into_handle().ok_or_else(|| anyhow::anyhow!("torrent could not be added"))?;
         let hash = hash_hex(&handle);
         if let Ok(mut m) = self.meta.lock() {
             let e = m.entry(hash).or_default();
@@ -361,7 +415,7 @@ impl Shared {
         // for a magnet means asking the swarm again.
         if let AddTorrent::Url(url) = &add {
             if let Some(hash) = librqbit::Magnet::parse(url).ok().and_then(|m| m.as_id20()) {
-                let known = self.session.with_torrents(|it| {
+                let known = self.session().with_torrents(|it| {
                     let mut found = None;
                     for (id, h) in it {
                         if h.info_hash() == hash {
@@ -379,7 +433,7 @@ impl Shared {
         let mut probe = self.build_opts(&o);
         probe.list_only = true;
         // A magnet nobody seeds would otherwise wait forever, and hold up RSS.
-        let resp = tokio::time::timeout(METADATA_WAIT, self.session.add_torrent(add, Some(probe)))
+        let resp = tokio::time::timeout(METADATA_WAIT, self.session().add_torrent(add, Some(probe)))
             .await
             .map_err(|_| anyhow::anyhow!("no peer sent this magnet's metadata within 5 minutes"))??;
         let lo = match resp {
@@ -392,10 +446,7 @@ impl Shared {
         let folder = sanitize_component(&lo.info.name_or_else(|| "download"));
         opts.output_folder = Some(lo.output_folder.join(folder).to_string_lossy().into_owned());
 
-        let resp = self
-            .session
-            .add_torrent(AddTorrent::from_bytes(lo.torrent_bytes), Some(opts))
-            .await?;
+        let resp = self.session().add_torrent(AddTorrent::from_bytes(lo.torrent_bytes), Some(opts)).await?;
         self.finish_add(resp, &o).await
     }
 
@@ -433,8 +484,8 @@ impl Shared {
 
     fn apply_limits(&self) {
         let (d, u) = self.effective_limits();
-        self.session.ratelimits.set_download_bps(kbps_to_bps(d));
-        self.session.ratelimits.set_upload_bps(kbps_to_bps(u));
+        self.session().ratelimits.set_download_bps(kbps_to_bps(d));
+        self.session().ratelimits.set_upload_bps(kbps_to_bps(u));
     }
 }
 
@@ -486,12 +537,12 @@ async fn list_torrents(state: State<'_, Shared>) -> Result<Vec<Value>, String> {
     let last_up = state.last_up.lock().map_err(|_| "lock".to_string())?;
     let mut meta = state.meta.lock().map_err(|_| "lock".to_string())?;
     let fresh_counts = std::cell::RefCell::new(Vec::new());
-    let out = state.session.with_torrents(|it| {
+    let out = state.session().with_torrents(|it| {
         let mut v = Vec::new();
         for (id, handle) in it {
             let stats = handle.stats_brief();
             let mut stats_json = serde_json::to_value(&stats).unwrap_or(Value::Null);
-            let swarm = state.session.tracker_swarm(&handle.info_hash());
+            let swarm = state.session().tracker_swarm(&handle.info_hash());
             let hash = format!("{:?}", handle.info_hash());
             if let Some(counts) = swarm {
                 fresh_counts.borrow_mut().push((hash.clone(), counts));
@@ -500,8 +551,8 @@ async fn list_torrents(state: State<'_, Shared>) -> Result<Vec<Value>, String> {
             let folder = handle.output_folder().to_string_lossy().to_string();
             let m = meta.get(&hash).cloned().unwrap_or_default();
             // Show cumulative upload (persisted base + this session's delta).
-            let total_up = m.uploaded_total
-                + stats.uploaded_bytes.saturating_sub(last_up.get(&hash).copied().unwrap_or(0));
+            let total_up =
+                m.uploaded_total + stats.uploaded_bytes.saturating_sub(last_up.get(&hash).copied().unwrap_or(0));
             if let Some(obj) = stats_json.as_object_mut() {
                 obj.insert("uploaded_bytes".to_string(), json!(total_up));
                 // Left empty by stats_brief: nothing here reads it.
@@ -536,10 +587,7 @@ async fn list_torrents(state: State<'_, Shared>) -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 fn list_files(state: State<'_, Shared>, id: u64) -> Result<Vec<Value>, String> {
-    let h = state
-        .session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let h = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let selected: Option<Vec<usize>> = h.only_files();
     let sel_set: Option<HashSet<usize>> = selected.map(|v| v.into_iter().collect());
     let files = h
@@ -564,10 +612,8 @@ fn list_files(state: State<'_, Shared>, id: u64) -> Result<Vec<Value>, String> {
 
 #[tauri::command]
 async fn set_files(state: State<'_, Shared>, id: u64, indices: Vec<usize>) -> Result<(), String> {
-    let session = state.session.clone();
-    let h = session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let session = state.session().clone();
+    let h = session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let set: HashSet<usize> = indices.into_iter().collect();
     session.update_only_files(&h, &set).await.map_err(e2s)
 }
@@ -575,10 +621,7 @@ async fn set_files(state: State<'_, Shared>, id: u64, indices: Vec<usize>) -> Re
 #[tauri::command]
 // async keeps the save's disk flush off the main thread.
 async fn set_category(state: State<'_, Shared>, id: u64, category: String) -> Result<(), String> {
-    let h = state
-        .session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let h = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let hash = hash_hex(&h);
     {
         let mut m = state.meta.lock().map_err(|_| "lock".to_string())?;
@@ -591,10 +634,7 @@ async fn set_category(state: State<'_, Shared>, id: u64, category: String) -> Re
 #[tauri::command]
 // async keeps the save's disk flush off the main thread.
 async fn set_tags(state: State<'_, Shared>, id: u64, tags: Vec<String>) -> Result<(), String> {
-    let h = state
-        .session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let h = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let hash = hash_hex(&h);
     {
         let mut m = state.meta.lock().map_err(|_| "lock".to_string())?;
@@ -606,19 +646,15 @@ async fn set_tags(state: State<'_, Shared>, id: u64, tags: Vec<String>) -> Resul
 
 #[tauri::command]
 async fn pause_torrent(state: State<'_, Shared>, id: u64) -> Result<(), String> {
-    let session = state.session.clone();
-    let handle = session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let session = state.session().clone();
+    let handle = session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     session.pause(&handle).await.map_err(e2s)
 }
 
 #[tauri::command]
 async fn resume_torrent(state: State<'_, Shared>, id: u64) -> Result<(), String> {
-    let session = state.session.clone();
-    let handle = session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let session = state.session().clone();
+    let handle = session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     session.unpause(&handle).await.map_err(e2s)
 }
 
@@ -628,10 +664,8 @@ async fn resume_torrent(state: State<'_, Shared>, id: u64) -> Result<(), String>
 /// from a restart with 0 peers (DHT is disabled for private torrents).
 #[tauri::command]
 async fn reannounce(state: State<'_, Shared>, id: u64) -> Result<(), String> {
-    let session = state.session.clone();
-    let handle = session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let session = state.session().clone();
+    let handle = session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     // A paused or errored torrent has nothing to announce, and must stay as it is.
     if handle.live().is_none() {
         return Ok(());
@@ -643,12 +677,12 @@ async fn reannounce(state: State<'_, Shared>, id: u64) -> Result<(), String> {
 #[tauri::command]
 async fn remove_torrent(state: State<'_, Shared>, id: u64, delete_files: bool) -> Result<(), String> {
     // Capture the hash first so we can drop app-side metadata too.
-    let handle = state.session.get((id as usize).into());
+    let handle = state.session().get((id as usize).into());
     let hash = handle.as_ref().map(hash_hex);
     // Listed before the torrent goes: KDownloader deletes through the Trash, so the
     // session only forgets it.
     let (files, dirs) = handle.as_ref().filter(|_| delete_files).map(|h| torrent_paths(h)).unwrap_or_default();
-    state.session.delete((id as usize).into(), false).await.map_err(e2s)?;
+    state.session().delete((id as usize).into(), false).await.map_err(e2s)?;
     if let Some(hash) = hash {
         if let Ok(mut m) = state.meta.lock() {
             m.remove(&hash);
@@ -673,10 +707,8 @@ fn torrent_paths(handle: &librqbit::ManagedTorrent) -> (Vec<PathBuf>, Vec<PathBu
     let files = handle
         .with_metadata(|m| m.file_infos.iter().map(|f| root.join(&f.relative_filename)).collect::<Vec<_>>())
         .unwrap_or_default();
-    let mut dirs: Vec<PathBuf> = files
-        .iter()
-        .flat_map(|f| f.ancestors().skip(1).take_while(|d| *d != root).map(Path::to_path_buf))
-        .collect();
+    let mut dirs: Vec<PathBuf> =
+        files.iter().flat_map(|f| f.ancestors().skip(1).take_while(|d| *d != root).map(Path::to_path_buf)).collect();
     // The torrent's own folder, as add_prepared names it; never a shared save path.
     let name = handle.name().map(|n| sanitize_component(&n));
     if name.is_some_and(|n| root.file_name().is_some_and(|f| f.to_string_lossy() == n)) {
@@ -690,10 +722,7 @@ fn torrent_paths(handle: &librqbit::ManagedTorrent) -> (Vec<PathBuf>, Vec<PathBu
 /// Live per-peer list for the selected torrent (Peers tab).
 #[tauri::command]
 fn list_peers(state: State<'_, Shared>, geo: State<'_, Arc<geo::Geo>>, id: u64) -> Result<Vec<Value>, String> {
-    let h = state
-        .session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let h = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let live = match h.live() {
         Some(l) => l,
         None => return Ok(vec![]),
@@ -723,10 +752,7 @@ fn list_peers(state: State<'_, Shared>, geo: State<'_, Arc<geo::Geo>>, id: u64) 
 /// Tracker URLs configured for the selected torrent (Trackers tab).
 #[tauri::command]
 fn list_trackers(state: State<'_, Shared>, id: u64) -> Result<Vec<String>, String> {
-    let h = state
-        .session
-        .get((id as usize).into())
-        .ok_or_else(|| "torrent not found".to_string())?;
+    let h = state.session().get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
     let mut t: Vec<String> = h.shared().trackers.iter().map(|u| u.to_string()).collect();
     t.sort();
     Ok(t)
@@ -737,19 +763,61 @@ fn get_settings(state: State<'_, Shared>) -> Result<Settings, String> {
     state.settings.lock().map(|s| s.clone()).map_err(|_| "lock".into())
 }
 
+impl Settings {
+    /// The settings librqbit reads when its session starts.
+    fn network(&self) -> impl PartialEq + '_ {
+        (
+            self.listen_port,
+            self.upnp_enabled,
+            self.utp_enabled,
+            self.bind_device.trim(),
+            self.proxy_url.trim(),
+            self.blocklist_url.trim(),
+            self.extra_trackers.as_str(),
+            self.peer_limit,
+            self.encryption.as_str(),
+        )
+    }
+}
+
+/// Saves the settings. When the network ones changed, the session is reopened
+/// with them, and the notices it gives (a proxy or port that failed) come back.
 #[tauri::command]
-fn save_settings(state: State<'_, Shared>, settings: Settings) -> Result<(), String> {
+async fn save_settings(
+    app: tauri::AppHandle,
+    state: State<'_, Shared>,
+    settings: Settings,
+) -> Result<Vec<String>, String> {
     // Ensure the download folder exists so new torrents can be saved there.
     if !settings.download_dir.is_empty() {
         std::fs::create_dir_all(&settings.download_dir).map_err(e2s)?;
     }
-    {
+    let (network_changed, language_changed, tray) = {
         let mut s = state.settings.lock().map_err(|_| "lock".to_string())?;
-        *s = settings;
-    }
+        let changed = (s.network() != settings.network(), s.language != settings.language, settings.tray_icon);
+        *s = settings.clone();
+        changed
+    };
     state.save_settings();
     state.apply_limits();
-    Ok(())
+    if language_changed {
+        i18n::set(&settings.language);
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if language_changed {
+            if let Ok(menu) = menu::build(&handle) {
+                let _ = handle.set_menu(menu);
+            }
+            // Rebuilt in the new language.
+            tray::apply(&handle, false);
+        }
+        tray::apply(&handle, tray);
+    });
+    if network_changed {
+        return state.reload_network().await.map_err(|e| format!("{e:#}"));
+    }
+    Ok(Vec::new())
 }
 
 /// Change the default download folder. Takes effect immediately for new
@@ -772,11 +840,7 @@ fn set_download_dir(state: State<'_, Shared>, path: String) -> Result<(), String
 
 #[tauri::command]
 fn download_dir(state: State<'_, Shared>) -> String {
-    state
-        .settings
-        .lock()
-        .map(|s| s.download_dir.clone())
-        .unwrap_or_default()
+    state.settings.lock().map(|s| s.download_dir.clone()).unwrap_or_default()
 }
 
 /// Opens a picker for .torrent files and returns their contents.
@@ -829,13 +893,18 @@ async fn upload_accounting_loop(shared: Shared) {
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
         // Snapshot (hash -> current session uploaded) without holding locks.
-        let live: Vec<(String, u64)> = shared.session.with_torrents(|it| {
-            it.map(|(_, h)| (format!("{:?}", h.info_hash()), h.stats_brief().uploaded_bytes))
-                .collect()
+        let live: Vec<(String, u64)> = shared.session().with_torrents(|it| {
+            it.map(|(_, h)| (format!("{:?}", h.info_hash()), h.stats_brief().uploaded_bytes)).collect()
         });
         {
-            let mut last = match shared.last_up.lock() { Ok(l) => l, Err(_) => continue };
-            let mut meta = match shared.meta.lock() { Ok(m) => m, Err(_) => continue };
+            let mut last = match shared.last_up.lock() {
+                Ok(l) => l,
+                Err(_) => continue,
+            };
+            let mut meta = match shared.meta.lock() {
+                Ok(m) => m,
+                Err(_) => continue,
+            };
             for (hash, up) in live {
                 let prev = last.get(&hash).copied().unwrap_or(0);
                 let delta = up.saturating_sub(prev); // resets to 0 on restart -> delta = up
@@ -918,6 +987,108 @@ fn open_file_limit_leaves_the_256_default_behind() {
     assert!(raise_open_file_limit().unwrap() >= 1024);
 }
 
+/// Opens the torrent session with the network settings, with fastresume and
+/// on-disk persistence so torrents resume. A proxy or block list that fails
+/// stops a session from starting, so it then opens without them; a port that
+/// can't be bound is tried `listener_tries` times, a second apart, before the
+/// session opens without incoming peers. Returns the notices to show.
+async fn open_session(
+    cfg_dir: &Path,
+    dl: &Path,
+    settings: &Settings,
+    listener_tries: u32,
+) -> anyhow::Result<(Arc<Session>, Vec<String>)> {
+    let mut notices = Vec::new();
+    let proxy_url = Some(settings.proxy_url.trim().to_string()).filter(|u| !u.is_empty());
+    let blocklist_url = Some(settings.blocklist_url.trim().to_string()).filter(|u| !u.is_empty());
+    // Session-wide trackers: librqbit leaves private torrents to their own.
+    let extra_trackers: HashSet<reqwest::Url> =
+        settings.extra_trackers.lines().filter_map(|l| reqwest::Url::parse(l.trim()).ok()).collect();
+    let session_opts = |with_listener: bool, with_extras: bool| {
+        let mut opts = SessionOptions {
+            fastresume: true,
+            persistence: Some(SessionPersistenceConfig::Json { folder: Some(cfg_dir.join("session")) }),
+            ratelimits: LimitsConfig {
+                download_bps: kbps_to_bps(settings.global_down_kbps),
+                upload_bps: kbps_to_bps(settings.global_up_kbps),
+            },
+            bind_device_name: Some(settings.bind_device.trim().to_string()).filter(|d| !d.is_empty()),
+            // Preferred tries encrypted (MSE) connections and falls back to
+            // plaintext: peers that require encryption (common on private
+            // trackers) and plaintext public peers both stay reachable.
+            mse_mode: match settings.encryption.as_str() {
+                "required" => MseMode::Forced,
+                "off" => MseMode::Disabled,
+                _ => MseMode::Enabled,
+            },
+            // Accept incoming peer connections so we can actually seed:
+            // without a listener, peers can't reach us and the ratio never
+            // moves once a torrent finishes. UPnP opens the port on the
+            // router automatically.
+            listen: Some(ListenerOptions {
+                // TCP by default (stable); µTP optional for advanced users
+                // (adds UDP peers + NAT traversal, but macOS caps the UDP
+                // buffer so it can lose packets at high speed).
+                mode: if settings.utp_enabled { ListenerMode::TcpAndUtp } else { ListenerMode::TcpOnly },
+                listen_addr: (Ipv6Addr::UNSPECIFIED, settings.listen_port).into(),
+                // librqbit's forwarder only speaks IGD v1; we run our own
+                // (v1+v2) forwarder instead.
+                enable_upnp_port_forwarding: false,
+                ..Default::default()
+            }),
+            trackers: extra_trackers.clone(),
+            peer_limit: Some(settings.peer_limit as usize).filter(|&n| n > 0),
+            ..Default::default()
+        };
+        if with_extras {
+            opts.connect = proxy_url
+                .clone()
+                .map(|proxy_url| librqbit::ConnectionOptions { proxy_url: Some(proxy_url), ..Default::default() });
+            opts.blocklist_url = blocklist_url.clone();
+        }
+        if !with_listener {
+            opts.listen = None;
+        }
+        opts
+    };
+    let open = |opts| Session::new_with_opts(dl.to_path_buf(), opts);
+    let mut has_extras = proxy_url.is_some() || blocklist_url.is_some();
+    let mut tries = 0;
+    let opened = loop {
+        tries += 1;
+        match open(session_opts(true, has_extras)).await {
+            Ok(session) => break Ok(session),
+            Err(e) => {
+                let msg = format!("{e:#}");
+                if has_extras
+                    && (msg.contains("blocklist") || msg.contains("proxy") || msg.contains("stream connector"))
+                {
+                    notices.push(format!(
+                        "KDownloader started without its proxy and IP block list: {msg}. Check them in Settings."
+                    ));
+                    has_extras = false;
+                } else if tries >= listener_tries {
+                    break Err(e);
+                } else {
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                }
+            }
+        }
+    };
+    let session = match opened {
+        Ok(session) => session,
+        // Usually the port is taken. Downloads still work, just without incoming peers.
+        Err(e) => {
+            notices.push(format!("KDownloader can't accept incoming peers: {e:#}. Check the port in Settings."));
+            match open(session_opts(false, has_extras)).await {
+                Ok(session) => session,
+                Err(_) => open(session_opts(false, false)).await?,
+            }
+        }
+    };
+    Ok((session, notices))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     migrate::run();
@@ -931,14 +1102,21 @@ pub fn run() {
         })
         // Both copies of the app share one session and port: focus the running one.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
+            tray::show_window(app);
             // macOS hands links over through Opened events instead.
             if !cfg!(target_os = "macos") {
                 handler::open(app, handler::from_args(&args, std::path::Path::new(&cwd)));
             }
         }))
+        // With the tray icon on, closing the window keeps the app running behind it.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::is_on(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -985,6 +1163,9 @@ pub fn run() {
                 let base = app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir());
                 settings.download_dir = base.join("KDownloader").to_string_lossy().to_string();
             }
+            i18n::set(&settings.language);
+            app.set_menu(menu::build(app.handle())?)?;
+            let tray_icon = settings.tray_icon;
             let mut notices = Vec::new();
             let mut dl = PathBuf::from(&settings.download_dir);
             if let Err(e) = std::fs::create_dir_all(&dl) {
@@ -1004,99 +1185,9 @@ pub fn run() {
             let rss_seen_vec: Vec<String> = load_json(&cfg_dir.join("rss_seen.json"));
             let rss_seen: HashSet<String> = rss_seen_vec.into_iter().collect();
 
-            // Knobs for our own UPnP forwarder (captured before `settings` moves).
-            let upnp_enabled = settings.upnp_enabled;
-            let upnp_port = settings.listen_port;
-            let upnp_map_udp = settings.utp_enabled;
-            let upnp_dev = {
-                let d = settings.bind_device.trim();
-                if d.is_empty() { None } else { Some(d.to_string()) }
-            };
-
-            // Session with fastresume + on-disk persistence so torrents resume.
-            let proxy_url = Some(settings.proxy_url.trim().to_string()).filter(|u| !u.is_empty());
-            let blocklist_url = Some(settings.blocklist_url.trim().to_string()).filter(|u| !u.is_empty());
-            // Session-wide trackers: librqbit leaves private torrents to their own.
-            let extra_trackers: HashSet<reqwest::Url> =
-                settings.extra_trackers.lines().filter_map(|l| reqwest::Url::parse(l.trim()).ok()).collect();
-            let session_opts = |with_listener: bool, with_extras: bool| {
-                let mut opts = SessionOptions {
-                fastresume: true,
-                persistence: Some(SessionPersistenceConfig::Json {
-                    folder: Some(cfg_dir.join("session")),
-                }),
-                ratelimits: LimitsConfig {
-                    download_bps: kbps_to_bps(settings.global_down_kbps),
-                    upload_bps: kbps_to_bps(settings.global_up_kbps),
-                },
-                bind_device_name: if settings.bind_device.trim().is_empty() {
-                    None
-                } else {
-                    Some(settings.bind_device.trim().to_string())
-                },
-                // Preferred tries encrypted (MSE) connections and falls back to
-                // plaintext: peers that require encryption (common on private
-                // trackers) and plaintext public peers both stay reachable.
-                mse_mode: match settings.encryption.as_str() {
-                    "required" => MseMode::Forced,
-                    "off" => MseMode::Disabled,
-                    _ => MseMode::Enabled,
-                },
-                // Accept incoming peer connections so we can actually seed:
-                // without a listener, peers can't reach us and the ratio never
-                // moves once a torrent finishes. UPnP opens the port on the
-                // router automatically; TCP+uTP maximises reachability.
-                listen: Some(ListenerOptions {
-                    // TCP by default (stable); µTP optional for advanced users
-                    // (adds UDP peers + NAT traversal, but macOS caps the UDP
-                    // buffer so it can lose packets at high speed).
-                    mode: if settings.utp_enabled {
-                        ListenerMode::TcpAndUtp
-                    } else {
-                        ListenerMode::TcpOnly
-                    },
-                    listen_addr: (Ipv6Addr::UNSPECIFIED, settings.listen_port).into(),
-                    // librqbit's forwarder only speaks IGD v1; we run our own
-                    // (v1+v2) forwarder below instead.
-                    enable_upnp_port_forwarding: false,
-                    ..Default::default()
-                }),
-                trackers: extra_trackers.clone(),
-                peer_limit: Some(settings.peer_limit as usize).filter(|&n| n > 0),
-                ..Default::default()
-                };
-                // A proxy or block list that fails stops the whole session from
-                // starting, so a retry goes without them.
-                if with_extras {
-                    opts.connect = proxy_url.clone().map(|proxy_url| librqbit::ConnectionOptions {
-                        proxy_url: Some(proxy_url),
-                        ..Default::default()
-                    });
-                    opts.blocklist_url = blocklist_url.clone();
-                }
-                if !with_listener {
-                    opts.listen = None;
-                }
-                opts
-            };
-            let open_session = |opts| tauri::async_runtime::block_on(Session::new_with_opts(dl.clone(), opts));
-            let has_extras = proxy_url.is_some() || blocklist_url.is_some();
-            let mut opened = open_session(session_opts(true, true));
-            if let (Err(e), true) = (&opened, has_extras) {
-                let e = format!("{e:#}");
-                if e.contains("blocklist") || e.contains("proxy") || e.contains("stream connector") {
-                    notices.push(format!("KDownloader started without its proxy and IP block list: {e}. Check them in Settings."));
-                    opened = open_session(session_opts(true, false));
-                }
-            }
-            let session = match opened {
-                Ok(session) => session,
-                // Usually the port is taken. Downloads still work, just without incoming peers.
-                Err(e) => {
-                    notices.push(format!("KDownloader can't accept incoming peers: {e:#}. Check the port in Settings."));
-                    open_session(session_opts(false, has_extras)).or_else(|_| open_session(session_opts(false, false)))?
-                }
-            };
+            let (session, session_notices) =
+                tauri::async_runtime::block_on(open_session(&cfg_dir, &dl, &settings, 1))?;
+            notices.extend(session_notices);
 
             let http = reqwest::Client::builder()
                 .user_agent("KDownloader/0.2")
@@ -1104,7 +1195,10 @@ pub fn run() {
                 .unwrap_or_default();
 
             let shared = Shared {
-                session,
+                session: Arc::new(std::sync::RwLock::new(session)),
+                session_dir: dl.clone(),
+                reloading: Arc::default(),
+                upnp: Arc::default(),
                 cfg_dir: cfg_dir.clone(),
                 settings: Arc::new(Mutex::new(settings)),
                 meta: Arc::new(Mutex::new(meta)),
@@ -1133,14 +1227,9 @@ pub fn run() {
             tauri::async_runtime::spawn(scheduler_loop(shared.clone()));
             tauri::async_runtime::spawn(upload_accounting_loop(shared.clone()));
             tauri::async_runtime::spawn(unpack::run(shared.clone()));
-            if upnp_enabled {
-                tauri::async_runtime::spawn(upnp::run(
-                    shared.http.clone(),
-                    upnp_port,
-                    upnp_dev,
-                    upnp_map_udp,
-                ));
-            }
+            shared.restart_upnp();
+            tray::apply(app.handle(), tray_icon);
+            tauri::async_runtime::spawn(tray::speeds_loop(app.handle().clone(), shared.clone()));
             tauri::async_runtime::spawn(watch::watch_loop(shared.clone()));
             tauri::async_runtime::spawn(rss::rss_loop(shared.clone()));
 
@@ -1170,6 +1259,7 @@ pub fn run() {
             update::update_pending,
             update::update_check,
             update::update_install,
+            i18n::ui_language,
             map::map_download_db,
             add_torrent,
             add_torrent_bytes,
@@ -1232,6 +1322,9 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => handler::open(app, urls),
+            // A click on the Dock icon brings back a window hidden behind the tray icon.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => tray::show_window(app),
             _ => {}
         });
 }
@@ -1270,8 +1363,8 @@ mod missing_file_tests {
     use librqbit::api::TorrentIdOrHash;
     use librqbit::spawn_utils::BlockingSpawner;
     use librqbit::{
-        create_torrent, AddTorrent, AddTorrentOptions, CreateTorrentOptions, ManagedTorrentState,
-        Session, SessionOptions, SessionPersistenceConfig,
+        create_torrent, AddTorrent, AddTorrentOptions, CreateTorrentOptions, ManagedTorrentState, Session,
+        SessionOptions, SessionPersistenceConfig,
     };
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
@@ -1354,6 +1447,89 @@ mod missing_file_tests {
         let (dir, session, id) = restarted("intact", false).await;
         assert!(wait_for(&session, id, |s| matches!(s, ManagedTorrentState::Live(_))).await);
         session.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+mod network_reload_tests {
+    use super::*;
+    use librqbit::api::TorrentIdOrHash;
+    use librqbit::spawn_utils::BlockingSpawner;
+    use librqbit::{create_torrent, CreateTorrentOptions, ManagedTorrentState};
+
+    fn free_port() -> u16 {
+        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    }
+
+    async fn shared(dir: &Path, settings: Settings) -> Shared {
+        let (session, notices) = open_session(dir, dir, &settings, 1).await.unwrap();
+        assert!(notices.is_empty(), "{notices:?}");
+        Shared {
+            session: Arc::new(std::sync::RwLock::new(session)),
+            session_dir: dir.to_path_buf(),
+            reloading: Arc::default(),
+            upnp: Arc::default(),
+            cfg_dir: dir.to_path_buf(),
+            settings: Arc::new(Mutex::new(settings)),
+            meta: Arc::default(),
+            meta_saving: Arc::default(),
+            rss_seen: Arc::default(),
+            http: reqwest::Client::new(),
+            last_up: Arc::default(),
+        }
+    }
+
+    async fn state_is(shared: &Shared, id: TorrentIdOrHash, want: fn(&ManagedTorrentState) -> bool) -> bool {
+        for _ in 0..200 {
+            if shared.session().get(id).is_some_and(|t| t.with_state(want)) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_new_port_applies_without_a_restart_and_torrents_keep_their_state() {
+        let dir = std::env::temp_dir().join(format!("kdownloader-reload-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let settings = Settings { listen_port: free_port(), upnp_enabled: false, ..Default::default() };
+        let shared = shared(&dir, settings.clone()).await;
+        let first_port = shared.session().listen_addr().unwrap().port();
+
+        // One torrent seeding, one paused.
+        let mut ids = Vec::new();
+        for name in ["seeding.bin", "paused.bin"] {
+            let file = dir.join(name);
+            std::fs::write(&file, vec![name.len() as u8; 64 * 1024]).unwrap();
+            let options = CreateTorrentOptions { piece_length: Some(16 * 1024), ..Default::default() };
+            let torrent = create_torrent(&file, options, &BlockingSpawner::new(1)).await.unwrap();
+            let add = AddTorrentOptions {
+                output_folder: Some(dir.to_string_lossy().into_owned()),
+                overwrite: true,
+                paused: name == "paused.bin",
+                ..Default::default()
+            };
+            shared.session().add_torrent(AddTorrent::from_bytes(torrent.as_bytes().unwrap()), Some(add)).await.unwrap();
+            ids.push(TorrentIdOrHash::Hash(torrent.info_hash()));
+        }
+        assert!(state_is(&shared, ids[0], |s| matches!(s, ManagedTorrentState::Live(_))).await);
+        assert!(state_is(&shared, ids[1], |s| matches!(s, ManagedTorrentState::Paused(_))).await);
+
+        // The same port again: the old listener must let it go in time.
+        shared.settings.lock().unwrap().encryption = "required".into();
+        assert_eq!(shared.reload_network().await.unwrap(), Vec::<String>::new());
+        assert_eq!(shared.session().listen_addr().unwrap().port(), first_port);
+
+        let new_port = free_port();
+        shared.settings.lock().unwrap().listen_port = new_port;
+        assert_eq!(shared.reload_network().await.unwrap(), Vec::<String>::new());
+        assert_eq!(shared.session().listen_addr().unwrap().port(), new_port);
+
+        assert!(state_is(&shared, ids[0], |s| matches!(s, ManagedTorrentState::Live(_))).await);
+        assert!(state_is(&shared, ids[1], |s| matches!(s, ManagedTorrentState::Paused(_))).await);
+        shared.session().stop().await;
         let _ = std::fs::remove_dir_all(dir);
     }
 }

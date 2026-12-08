@@ -2,11 +2,11 @@
 //! extraction. Independent of Tauri so it can be tested on its own.
 
 use crate::direct::links;
-use crate::direct::transfers;
 use crate::direct::providers::{Accounts, Provider, Unlocked};
+use crate::direct::transfers;
 use reqwest::header::{
-    HeaderMap, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ETAG, IF_RANGE,
-    LAST_MODIFIED, RANGE, RETRY_AFTER, USER_AGENT,
+    HeaderMap, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, COOKIE, ETAG, IF_RANGE, LAST_MODIFIED,
+    RANGE, RETRY_AFTER, USER_AGENT,
 };
 use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -473,8 +473,7 @@ impl Engine {
         }
         found.extend(self.probe_all(followed).await);
 
-        let known: HashSet<String> =
-            self.0.state.lock().unwrap().items.iter().map(|i| i.url.clone()).collect();
+        let known: HashSet<String> = self.0.state.lock().unwrap().items.iter().map(|i| i.url.clone()).collect();
         let mut seen = HashSet::new();
         found.retain(|p| seen.insert(p.url.clone()));
         for probe in &mut found {
@@ -838,10 +837,8 @@ impl Engine {
             let mut guard = self.0.state.lock().unwrap();
             let st = &mut *guard;
             while st.running.len() < st.settings.max_active {
-                let Some(item) = st
-                    .items
-                    .iter_mut()
-                    .find(|i| i.status == Status::Queued && !st.running.contains_key(&i.id))
+                let Some(item) =
+                    st.items.iter_mut().find(|i| i.status == Status::Queued && !st.running.contains_key(&i.id))
                 else {
                     break;
                 };
@@ -941,7 +938,11 @@ impl Engine {
             };
             let Unlocked { url, max_chunks, .. } = unlocked.map_err(|e| {
                 let msg = format!("{}: {}", provider.name(), e.message());
-                if e.is_network() { DlError::Outage(msg) } else { DlError::Fatal(msg) }
+                if e.is_network() {
+                    DlError::Outage(msg)
+                } else {
+                    DlError::Fatal(msg)
+                }
             })?;
             item = self
                 .update(id, |it| {
@@ -967,7 +968,12 @@ impl Engine {
                 }
             })?;
             cipher = resolved.cipher;
-            item = self.update(id, |it| { it.direct = Some(resolved.url); it.clone() }).ok_or(DlError::Cancelled)?;
+            item = self
+                .update(id, |it| {
+                    it.direct = Some(resolved.url);
+                    it.clone()
+                })
+                .ok_or(DlError::Cancelled)?;
         }
         let generated = item.provider.is_some() || shared;
         let target = item.direct.clone().unwrap_or_else(|| links::file_url(&item.url));
@@ -1010,13 +1016,7 @@ impl Engine {
                 return Err(DlError::Fatal(format!("not enough disk space ({} bytes needed)", size)));
             }
         }
-        let file = OpenOptions::new()
-            .create(true)
-            .write(true)
-            .truncate(false)
-            .open(&part)
-            .await
-            .map_err(io_error)?;
+        let file = OpenOptions::new().create(true).write(true).truncate(false).open(&part).await.map_err(io_error)?;
         if let (Some(size), true) = (item.size, item.resumable) {
             file.set_len(size).await.map_err(io_error)?;
         }
@@ -1105,11 +1105,8 @@ impl Engine {
             _ = token.cancelled() => return Err(stop(DlError::Cancelled)),
             r = request.send() => r,
         };
-        let mut resp = sent.map_err(|e| Attempt::Retry {
-            msg: format!("connection: {e}"),
-            wait: None,
-            progressed: false,
-        })?;
+        let mut resp =
+            sent.map_err(|e| Attempt::Retry { msg: format!("connection: {e}"), wait: None, progressed: false })?;
         check_status(&resp, job, pos)?;
         let server = resp.remote_addr().map(|addr| addr.ip());
         if let Some(ip) = server {
@@ -1192,8 +1189,7 @@ impl Engine {
         file.flush().await.map_err(io_error)?;
         let n = buf.len() as u64;
         buf.clear();
-        self.update(job.id, |item| item.segments[job.index].done += n)
-            .ok_or(DlError::Cancelled)
+        self.update(job.id, |item| item.segments[job.index].done += n).ok_or(DlError::Cancelled)
     }
 
     /// Gives the finished file its name. True when it should be extracted next.
@@ -1246,9 +1242,7 @@ impl Engine {
         if !members.iter().all(|&m| st.items[m].status == Status::Done && st.items[m].output.is_some()) {
             return None;
         }
-        let lead = *members
-            .iter()
-            .min_by_key(|&&m| links::rar_volume(&st.items[m].name).map_or(1, |v| v.1))?;
+        let lead = *members.iter().min_by_key(|&&m| links::rar_volume(&st.items[m].name).map_or(1, |v| v.1))?;
         if links::rar_volume(&st.items[lead].name).is_some_and(|v| v.1 != 1) {
             return None;
         }
@@ -1480,10 +1474,7 @@ pub(crate) fn unique_path(dir: &Path, name: &str) -> PathBuf {
         Some((s, e)) if !s.is_empty() => (s, format!(".{e}")),
         _ => (name, String::new()),
     };
-    (1..)
-        .map(|n| dir.join(format!("{stem} ({n}){ext}")))
-        .find(|p| !p.exists())
-        .expect("a free name exists")
+    (1..).map(|n| dir.join(format!("{stem} ({n}){ext}"))).find(|p| !p.exists()).expect("a free name exists")
 }
 
 /// The size of what a RAR archive holds, across its volumes. Other formats would
@@ -1547,15 +1538,18 @@ fn free_space(dir: &Path) -> Option<u64> {
 /// only reads tar archives.
 fn bsdtar() -> std::ffi::OsString {
     #[cfg(target_os = "macos")]
-    return "/usr/bin/tar".into();
+    {
+        "/usr/bin/tar".into()
+    }
     #[cfg(windows)]
     {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        return Path::new(&root).join("System32").join("tar.exe").into_os_string();
+        Path::new(&root).join("System32").join("tar.exe").into_os_string()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
-        let found = ["/usr/bin/bsdtar", "/usr/local/bin/bsdtar", "/bin/bsdtar"].into_iter().find(|p| Path::new(p).exists());
+        let found =
+            ["/usr/bin/bsdtar", "/usr/local/bin/bsdtar", "/bin/bsdtar"].into_iter().find(|p| Path::new(p).exists());
         found.unwrap_or("tar").into()
     }
 }
@@ -1573,14 +1567,7 @@ pub(crate) async fn extract_archive(archive: &Path, target: &Path) -> Result<(),
     let mut tar = tokio::process::Command::new(bsdtar());
     #[cfg(windows)]
     tar.creation_flags(0x0800_0000); // no console window
-    let output = tar
-        .arg("-xf")
-        .arg(archive)
-        .arg("-C")
-        .arg(target)
-        .output()
-        .await
-        .map_err(|e| e.to_string())?;
+    let output = tar.arg("-xf").arg(archive).arg("-C").arg(target).output().await.map_err(|e| e.to_string())?;
     if output.status.success() {
         Ok(())
     } else {
@@ -1687,7 +1674,13 @@ async fn inspect_share(http: &Client, url: &str) -> Probe {
         }
         Err(error) => {
             let name = links::name_from_url(url);
-            Probe { url: url.to_string(), package: links::package_name(&name), name, error: Some(error), ..Default::default() }
+            Probe {
+                url: url.to_string(),
+                package: links::package_name(&name),
+                name,
+                error: Some(error),
+                ..Default::default()
+            }
         }
     }
 }
@@ -1743,9 +1736,8 @@ async fn probe_once(http: &Client, url: &str, cookie: Option<&str>) -> Probe {
     result.online = true;
     result.html = header(headers, CONTENT_TYPE).is_some_and(|t| t.contains("text/html"));
     if status == StatusCode::PARTIAL_CONTENT {
-        let total = header(headers, CONTENT_RANGE)
-            .and_then(|v| v.rsplit('/').next())
-            .and_then(|v| v.parse::<u64>().ok());
+        let total =
+            header(headers, CONTENT_RANGE).and_then(|v| v.rsplit('/').next()).and_then(|v| v.parse::<u64>().ok());
         result.size = total;
         result.resumable = total.is_some();
     } else {

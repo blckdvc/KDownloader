@@ -38,11 +38,8 @@ impl Zoom {
 
 /// The next level up or down from `now`, which may sit between two levels.
 fn next(now: f64, up: bool) -> f64 {
-    let found = if up {
-        LEVELS.iter().find(|&&l| l > now + 0.001)
-    } else {
-        LEVELS.iter().rev().find(|&&l| l < now - 0.001)
-    };
+    let found =
+        if up { LEVELS.iter().find(|&&l| l > now + 0.001) } else { LEVELS.iter().rev().find(|&&l| l < now - 0.001) };
     found.copied().unwrap_or(now)
 }
 

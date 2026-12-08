@@ -46,12 +46,7 @@ async fn serve(body: Vec<u8>, behavior: Behavior) -> Server {
     Server { base, ranges }
 }
 
-async fn handle(
-    mut sock: TcpStream,
-    body: Arc<Vec<u8>>,
-    behavior: Arc<Behavior>,
-    seen: Arc<Mutex<Vec<u64>>>,
-) {
+async fn handle(mut sock: TcpStream, body: Arc<Vec<u8>>, behavior: Arc<Behavior>, seen: Arc<Mutex<Vec<u64>>>) {
     let mut head = Vec::new();
     let mut byte = [0u8; 1];
     while !head.ends_with(b"\r\n\r\n") {
@@ -68,17 +63,15 @@ async fn handle(
     }
     if path.starts_with("/index") {
         let page = r#"<a href="/a.bin">a</a> <a href="/about">x</a>"#;
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{page}",
-            page.len()
-        );
+        let resp =
+            format!("HTTP/1.1 200 OK\r\nContent-Type: text/html\r\nContent-Length: {}\r\n\r\n{page}", page.len());
         let _ = sock.write_all(resp.as_bytes()).await;
         return;
     }
     let range = head.lines().find_map(|l| l.strip_prefix("range: bytes=")).map(str::to_string);
-    let range = range.filter(|_| !behavior.no_ranges).filter(|_| {
-        !(head.contains("if-range:") && behavior.changed.swap(false, Ordering::SeqCst))
-    });
+    let range = range
+        .filter(|_| !behavior.no_ranges)
+        .filter(|_| !(head.contains("if-range:") && behavior.changed.swap(false, Ordering::SeqCst)));
     let total = body.len();
     let (start, end, status) = match range {
         Some(r) => {
@@ -94,11 +87,8 @@ async fn handle(
         "ETag: \"v1\"\r\nContent-Range: bytes {start}-{end}/{total}\r\nContent-Length: {}\r\n\r\n",
         end + 1 - start
     );
-    let headers = if status.starts_with("206") {
-        accept
-    } else {
-        format!("ETag: \"v1\"\r\nContent-Length: {total}\r\n\r\n")
-    };
+    let headers =
+        if status.starts_with("206") { accept } else { format!("ETag: \"v1\"\r\nContent-Length: {total}\r\n\r\n") };
     if sock.write_all(format!("HTTP/1.1 {status}\r\n{headers}").as_bytes()).await.is_err() {
         return;
     }
@@ -253,11 +243,8 @@ async fn dropped_connection_is_retried() {
 async fn file_changed_on_server_restarts_from_zero() {
     let body = test_bytes(SIZE);
     // The first conditional range answers 200, as for a replaced file.
-    let changing = serve(
-        body.clone(),
-        Behavior { delay_ms: 15, changed: AtomicBool::new(true), ..Default::default() },
-    )
-    .await;
+    let changing =
+        serve(body.clone(), Behavior { delay_ms: 15, changed: AtomicBool::new(true), ..Default::default() }).await;
     let fx = fixture();
     add(&fx.engine, &format!("{}/b.bin", changing.base)).await;
     let item = wait_done(&fx.engine).await;
@@ -382,7 +369,13 @@ async fn clipboard_grab_ignores_plain_web_pages() {
 async fn web_page_answering_a_queued_link_fails_instead_of_saving_html() {
     let article = serve_page().await;
     let fx = fixture();
-    fx.engine.add(vec![Probe { url: article, name: "movie.mkv".into(), package: "movie".into(), online: true, ..Default::default() }]);
+    fx.engine.add(vec![Probe {
+        url: article,
+        name: "movie.mkv".into(),
+        package: "movie".into(),
+        online: true,
+        ..Default::default()
+    }]);
     let item = wait_done(&fx.engine).await;
     assert!(item.status == Status::Failed);
     assert_eq!(item.error.as_deref(), Some("The server sent a web page, not a file"));
@@ -423,12 +416,10 @@ async fn serve_page() -> String {
 async fn hoster_link_downloads_through_the_debrid_service() {
     let body = test_bytes(SIZE);
     let files = serve(body.clone(), Behavior { delay_ms: 15, ..Default::default() }).await;
-    let direct = format!(r#"{{"filename":"film.mkv","filesize":{SIZE},"chunks":2,"download":"{}/dl.bin"}}"#, files.base);
-    let (api, mock) = mock_api(&[
-        ("/hosts/domains", 200, r#"["hoster.test"]"#),
-        ("/unrestrict/link", 200, &direct),
-    ])
-    .await;
+    let direct =
+        format!(r#"{{"filename":"film.mkv","filesize":{SIZE},"chunks":2,"download":"{}/dl.bin"}}"#, files.base);
+    let (api, mock) =
+        mock_api(&[("/hosts/domains", 200, r#"["hoster.test"]"#), ("/unrestrict/link", 200, &direct)]).await;
     let fx = fixture();
     let accounts = fx.engine.accounts();
     accounts.set_key(Provider::RealDebrid, Some("secret".into()));
@@ -474,7 +465,13 @@ async fn real_server_download_matches_a_plain_get() {
 #[tokio::test(flavor = "multi_thread")]
 async fn network_failure_waits_instead_of_failing() {
     let fx = fixture();
-    fx.engine.add(vec![Probe { url: "http://127.0.0.1:9/file.bin".into(), name: "file.bin".into(), package: "file".into(), online: true, ..Default::default() }]);
+    fx.engine.add(vec![Probe {
+        url: "http://127.0.0.1:9/file.bin".into(),
+        name: "file.bin".into(),
+        package: "file".into(),
+        online: true,
+        ..Default::default()
+    }]);
     let item = wait_for(&fx.engine, |i| i.status == Status::Waiting).await;
     assert!(item.error.unwrap().starts_with("connection:"));
     fx.engine.pause(item.id);
@@ -484,7 +481,13 @@ async fn network_failure_waits_instead_of_failing() {
 #[tokio::test(flavor = "multi_thread")]
 async fn queue_doesnt_run_through_during_an_outage() {
     let fx = fixture();
-    let dead = |n: u32| Probe { url: format!("http://127.0.0.1:9/{n}.bin"), name: format!("{n}.bin"), package: "p".into(), online: true, ..Default::default() };
+    let dead = |n: u32| Probe {
+        url: format!("http://127.0.0.1:9/{n}.bin"),
+        name: format!("{n}.bin"),
+        package: "p".into(),
+        online: true,
+        ..Default::default()
+    };
     let mut settings = fx.engine.settings();
     settings.max_active = 1;
     fx.engine.set_settings(settings);
@@ -527,7 +530,13 @@ fn simultaneous_saves_never_leave_a_broken_file() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("queue.json");
     let engine = Engine::new(path.clone(), dir.clone());
-    let probe = |n: usize| Probe { url: format!("http://x/{n}"), name: format!("{n}"), package: "p".into(), online: true, ..Default::default() };
+    let probe = |n: usize| Probe {
+        url: format!("http://x/{n}"),
+        name: format!("{n}"),
+        package: "p".into(),
+        online: true,
+        ..Default::default()
+    };
     let mut writers = Vec::new();
     for t in 0..8 {
         let engine = engine.clone();
@@ -559,7 +568,13 @@ fn stray_bytes_after_a_complete_queue_lose_nothing() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("queue.json");
     let engine = Engine::new(path.clone(), dir.clone());
-    engine.add(vec![Probe { url: "http://x/a".into(), name: "a".into(), package: "p".into(), online: true, ..Default::default() }]);
+    engine.add(vec![Probe {
+        url: "http://x/a".into(),
+        name: "a".into(),
+        package: "p".into(),
+        online: true,
+        ..Default::default()
+    }]);
     let mut bytes = std::fs::read(&path).unwrap();
     bytes.extend_from_slice(b"16,\"done\":0,\"speed\":0}]}");
     std::fs::write(&path, bytes).unwrap();
@@ -660,7 +675,8 @@ async fn rar_archives_are_extracted() {
     let server = serve(include_bytes!("testdata/solid.rar").to_vec(), Behavior::default()).await;
     let fx = fixture();
     add(&fx.engine, &format!("{}/solid.rar", server.base)).await;
-    let item = wait_for(&fx.engine, |i| i.status == Status::Done && i.output.as_ref().is_some_and(|o| o.is_dir())).await;
+    let item =
+        wait_for(&fx.engine, |i| i.status == Status::Done && i.output.as_ref().is_some_and(|o| o.is_dir())).await;
     assert!(item.error.is_none(), "{:?}", item.error);
     assert!(std::fs::read_dir(item.output.unwrap()).unwrap().count() > 0);
 }
@@ -718,7 +734,13 @@ fn add_options_apply_to_the_batch() {
     let dir = std::env::temp_dir().join(format!("kdownloader-opts-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let engine = Engine::new(dir.join("q.json"), dir.clone());
-    let probe = Probe { url: "http://x/a.zip".into(), name: "a.zip".into(), package: "a".into(), online: true, ..Default::default() };
+    let probe = Probe {
+        url: "http://x/a.zip".into(),
+        name: "a.zip".into(),
+        package: "a".into(),
+        online: true,
+        ..Default::default()
+    };
     engine.add_with(vec![probe], AddOptions { save_to: Some(dir.join("other")), paused: true, skip_extraction: true });
     let item = engine.list().remove(0);
     assert!(item.status == Status::Paused && item.skip_extraction);
@@ -733,7 +755,10 @@ async fn connection_setting_limits_the_segments() {
     let mut settings = fx.engine.settings();
     settings.chunks = 2;
     fx.engine.set_settings(settings);
-    let item = { add(&fx.engine, &format!("{}/a.bin", server.base)).await; wait_done(&fx.engine).await };
+    let item = {
+        add(&fx.engine, &format!("{}/a.bin", server.base)).await;
+        wait_done(&fx.engine).await
+    };
     assert_eq!(item.segments.len(), 2);
 }
 
@@ -752,7 +777,13 @@ fn queue_order_can_change() {
     let dir = std::env::temp_dir().join(format!("kdownloader-order-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let engine = Engine::new(dir.join("q.json"), dir.clone());
-    let probe = |n: &str| Probe { url: format!("http://x/{n}"), name: n.into(), package: "p".into(), online: true, ..Default::default() };
+    let probe = |n: &str| Probe {
+        url: format!("http://x/{n}"),
+        name: n.into(),
+        package: "p".into(),
+        online: true,
+        ..Default::default()
+    };
     engine.add(vec![probe("a"), probe("b"), probe("c")]);
     let ids: Vec<u64> = engine.list().iter().map(|i| i.id).collect();
     engine.move_items(&[ids[2]], true);
