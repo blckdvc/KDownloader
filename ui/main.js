@@ -661,15 +661,21 @@ async function saveSettings() {
     proxy_url: val("s-proxy"), blocklist_url: val("s-blocklist"), peer_limit: num("s-peers"), extra_trackers: $("s-trackers").value.trim(), encryption: $("s-encryption").value,
     torrent_extract: $("s-extract").checked, torrent_delete_archive: $("s-extract").checked && $("s-delete").checked,
   };
-  const restartKeys = ["listen_port", "upnp_enabled", "utp_enabled", "bind_device", "proxy_url", "blocklist_url", "peer_limit", "extra_trackers", "encryption"];
-  const portChanged = settingsCache && restartKeys.some((k) => settings[k] !== settingsCache[k]);
+  const networkKeys = ["listen_port", "upnp_enabled", "utp_enabled", "bind_device", "proxy_url", "blocklist_url", "peer_limit", "extra_trackers", "encryption"];
+  const networkChanged = settingsCache && networkKeys.some((k) => settings[k] !== settingsCache[k]);
+  const save = $("modal-save");
   try {
-    await invoke("save_settings", { settings }); settingsCache = settings; updateLimitsBadge(); updateDirLabel();
+    save.disabled = true;
+    // Reopening the session takes a few seconds: torrents pause and pick up again.
+    if (networkChanged) showNotice("Applying the network settings…");
+    const notices = await invoke("save_settings", { settings }); settingsCache = settings; updateLimitsBadge(); updateDirLabel();
     await window.ddSettings?.save();
     $("modal").hidden = true;
-    if (portChanged) showNotice("Network settings saved: restart KDownloader for them to take effect.");
+    if (notices?.length) showError(notices.join(" "));
+    else if (networkChanged) showNotice("Network settings applied.");
   }
   catch (e) { showError(e); }
+  finally { save.disabled = false; }
 }
 $("settings-btn").addEventListener("click", () => openSettings("torrent"));
 $("limits-badge").addEventListener("click", () => { openSettings(); $("s-gdown").select(); });

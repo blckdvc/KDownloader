@@ -279,9 +279,10 @@ The Direct Download engine is independent of Tauri and tested with `cargo test d
 - **Search plugins** (qBittorrent-style site scrapers) are intentionally not bundled: that's a separate
   subsystem that scrapes torrent indexers, with real legal/ToS considerations. Can be added later against
   a legitimate indexer API if you want it.
-- Network settings (port, µTP, proxy, block list, extra trackers, peer limit, encryption) take effect after
-  a restart. Changing the global download folder applies immediately to newly added torrents;
-  already-added torrents keep their folder.
+- Network settings (port, µTP, proxy, block list, extra trackers, peer limit, encryption) apply when
+  you save them: the torrent session reopens, so torrents pause for a few seconds. Changing the
+  global download folder applies immediately to newly added torrents; already-added torrents keep
+  their folder.
 - The engine is a vendored copy of librqbit with MSE support (rqbit PR #633) and a few patches,
   listed in `src-tauri/vendor/rqbit/KDOWNLOADER-PATCHES.md`.
 
@@ -318,7 +319,6 @@ KDownloader/
 
 - RSS "smart episode" filters and per-feed scheduling
 - Search against a legitimate indexer API (opt-in)
-- Applying network settings without a restart
 
 ---
 

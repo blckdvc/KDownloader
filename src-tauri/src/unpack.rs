@@ -91,7 +91,7 @@ async fn unpack(shared: Shared, handle: Arc<librqbit::ManagedTorrent>, delete: b
     }
     if deleted {
         tracing::info!("archives of torrent {name} deleted: pausing it, as it can't seed them");
-        if let Err(e) = shared.session.pause(&handle).await {
+        if let Err(e) = shared.session().pause(&handle).await {
             tracing::warn!("pausing torrent {name}: {e}");
         }
     }
@@ -104,7 +104,7 @@ pub async fn run(shared: Shared) {
     let mut finished: HashMap<String, bool> = HashMap::new();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let now: Vec<(String, bool, Arc<librqbit::ManagedTorrent>)> = shared.session.with_torrents(|it| {
+        let now: Vec<(String, bool, Arc<librqbit::ManagedTorrent>)> = shared.session().with_torrents(|it| {
             it.map(|(_, h)| (format!("{:?}", h.info_hash()), h.stats_brief().finished, h.clone())).collect()
         });
         let (extract, delete) =

@@ -18,7 +18,7 @@ use crate::{direct, Shared};
 pub async fn dock_loop(shared: Shared, app: tauri::AppHandle) {
     let mut last: (String, String) = (String::new(), String::new());
     loop {
-        let snap = shared.session.stats_snapshot();
+        let snap = shared.session().stats_snapshot();
         let d = fmt(snap.download_speed.as_bytes() + direct::download_speed(&app));
         let u = fmt(snap.upload_speed.as_bytes());
         if (d.clone(), u.clone()) != last {
