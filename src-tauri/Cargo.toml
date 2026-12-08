@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-window-state = "2"
@@ -42,6 +42,7 @@ keyring = { version = "3", features = ["apple-native", "windows-native", "sync-s
 tracing = "0.1"
 maxminddb = { version = "0.32", features = ["mmap"] }
 flate2 = "1"
+sys-locale = "0.3"
 
 [profile.release]
 opt-level = "s"

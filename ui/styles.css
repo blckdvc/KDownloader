@@ -415,3 +415,5 @@ code { background: var(--track); padding: 1px 5px; border-radius: 4px; font-size
 
 /* Country flags, beside a place or an address. */
 .flag { display: inline-block; margin-right: 6px; font-family: "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji", sans-serif; }
+.mac .not-mac { display: none; }
+#s-lang { align-self: flex-start; min-width: 180px; }

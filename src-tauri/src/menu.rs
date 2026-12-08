@@ -4,8 +4,10 @@
 use tauri::menu::{Menu, MenuItemBuilder, PredefinedMenuItem, Submenu, SubmenuBuilder};
 use tauri::{AppHandle, Runtime};
 
+use crate::i18n::tr;
+
 fn item<R: Runtime>(app: &AppHandle<R>, id: &str, text: &str, keys: Option<&str>) -> tauri::Result<tauri::menu::MenuItem<R>> {
-    let mut builder = MenuItemBuilder::with_id(id, text);
+    let mut builder = MenuItemBuilder::with_id(id, tr(text));
     if let Some(keys) = keys {
         builder = builder.accelerator(keys);
     }
@@ -17,7 +19,7 @@ fn submenu<R: Runtime>(
     title: &str,
     entries: &[Option<(&str, &str, Option<&str>)>],
 ) -> tauri::Result<Submenu<R>> {
-    let mut builder = SubmenuBuilder::new(app, title);
+    let mut builder = SubmenuBuilder::new(app, tr(title));
     for entry in entries {
         builder = match entry {
             Some((id, text, keys)) => builder.item(&item(app, id, text, *keys)?),
@@ -42,14 +44,14 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .separator()
         .quit()
         .build()?;
-    let file = SubmenuBuilder::new(app, "File")
+    let file = SubmenuBuilder::new(app, tr("File"))
         .item(&item(app, "open-torrent", "Open Torrent File…", Some("CmdOrCtrl+O"))?)
         .item(&item(app, "add-links", "Add Magnet or Links…", Some("CmdOrCtrl+U"))?)
         .separator()
         .item(&PredefinedMenuItem::close_window(app, None)?)
         .build()?;
     // Standard editing, so text fields keep copy, paste and select all.
-    let edit = SubmenuBuilder::new(app, "Edit").undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let edit = SubmenuBuilder::new(app, tr("Edit")).undo().redo().separator().cut().copy().paste().select_all().build()?;
     // Remove has no key here: ⌘⌫ must keep deleting text in fields. The list
     // handles Delete and ⌘⌫ itself.
     let transfers = submenu(
@@ -88,7 +90,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             Some(("zoom-out", "Zoom Out", Some("CmdOrCtrl+Minus"))),
         ],
     )?;
-    let window = SubmenuBuilder::new(app, "Window").minimize().maximize().separator().fullscreen().build()?;
+    let window = SubmenuBuilder::new(app, tr("Window")).minimize().maximize().separator().fullscreen().build()?;
     let help = submenu(app, "Help", &[Some(("shortcuts", "Keyboard Shortcuts", None))])?;
     Menu::with_items(app, &[&app_menu, &file, &edit, &transfers, &view, &window, &help])
 }

@@ -382,6 +382,18 @@
             <button type="button" id="make-default" class="ghost">Open magnet links and .torrent files with KDownloader</button>
           </section>
           <section class="group">
+            <h3>Application</h3>
+            <label class="chk"><input id="s-tray" type="checkbox" /> <span class="mac-only">Show an icon in the menu bar</span><span class="not-mac">Show an icon in the notification area</span></label>
+            <p class="hint">It shows the current speeds and pauses or resumes everything. While it's there, closing the window keeps KDownloader running.</p>
+            <label class="select-field">Language
+              <select id="s-lang">
+                <option value="">System</option>
+                <option value="en">English</option>
+                <option value="fr">Français</option>
+              </select>
+            </label>
+          </section>
+          <section class="group">
             <h3>Network</h3>
             <div class="grid2">
               <label>Incoming port <input id="s-port" type="number" min="1" max="65535" class="narrow" /></label>
@@ -508,6 +520,7 @@
         <button type="button" class="primary" id="update-go">Install and restart</button>
       </div>
     </aside>
+    <script src="i18n.js"></script>
     <script src="table.js"></script>
     <script src="main.js"></script>
     <script src="direct.js"></script>

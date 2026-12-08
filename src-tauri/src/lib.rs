@@ -3,11 +3,13 @@ mod direct;
 mod dock;
 mod geo;
 mod handler;
+mod i18n;
 mod map;
 mod menu;
 mod migrate;
 mod platform;
 mod rss;
+mod tray;
 mod unpack;
 mod update;
 mod upnp;
@@ -95,6 +97,11 @@ struct Settings {
     torrent_extract: bool,
     /// Then delete them, which stops the torrent from seeding.
     torrent_delete_archive: bool,
+    /// An icon in the menu bar (the notification area on Windows and Linux),
+    /// which keeps the app running when its window is closed.
+    tray_icon: bool,
+    /// "en", "fr", or "" for the system's language.
+    language: String,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -124,6 +131,8 @@ impl Default for Settings {
             encryption: "preferred".into(),
             torrent_extract: false,
             torrent_delete_archive: false,
+            tray_icon: false,
+            language: String::new(),
         }
     }
 }
@@ -804,19 +813,33 @@ impl Settings {
 /// Saves the settings. When the network ones changed, the session is reopened
 /// with them, and the notices it gives (a proxy or port that failed) come back.
 #[tauri::command]
-async fn save_settings(state: State<'_, Shared>, settings: Settings) -> Result<Vec<String>, String> {
+async fn save_settings(app: tauri::AppHandle, state: State<'_, Shared>, settings: Settings) -> Result<Vec<String>, String> {
     // Ensure the download folder exists so new torrents can be saved there.
     if !settings.download_dir.is_empty() {
         std::fs::create_dir_all(&settings.download_dir).map_err(e2s)?;
     }
-    let network_changed = {
+    let (network_changed, language_changed, tray) = {
         let mut s = state.settings.lock().map_err(|_| "lock".to_string())?;
-        let changed = s.network() != settings.network();
-        *s = settings;
+        let changed = (s.network() != settings.network(), s.language != settings.language, settings.tray_icon);
+        *s = settings.clone();
         changed
     };
     state.save_settings();
     state.apply_limits();
+    if language_changed {
+        i18n::set(&settings.language);
+    }
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if language_changed {
+            if let Ok(menu) = menu::build(&handle) {
+                let _ = handle.set_menu(menu);
+            }
+            // Rebuilt in the new language.
+            tray::apply(&handle, false);
+        }
+        tray::apply(&handle, tray);
+    });
     if network_changed {
         return state.reload_network().await.map_err(|e| format!("{e:#}"));
     }
@@ -1102,14 +1125,21 @@ pub fn run() {
         })
         // Both copies of the app share one session and port: focus the running one.
         .plugin(tauri_plugin_single_instance::init(|app, args, cwd| {
-            if let Some(window) = app.get_webview_window("main") {
-                let _ = window.set_focus();
-            }
+            tray::show_window(app);
             // macOS hands links over through Opened events instead.
             if !cfg!(target_os = "macos") {
                 handler::open(app, handler::from_args(&args, std::path::Path::new(&cwd)));
             }
         }))
+        // With the tray icon on, closing the window keeps the app running behind it.
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" && tray::is_on(window.app_handle()) {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+            }
+        })
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -1156,6 +1186,9 @@ pub fn run() {
                 let base = app.path().download_dir().unwrap_or_else(|_| std::env::temp_dir());
                 settings.download_dir = base.join("KDownloader").to_string_lossy().to_string();
             }
+            i18n::set(&settings.language);
+            app.set_menu(menu::build(app.handle())?)?;
+            let tray_icon = settings.tray_icon;
             let mut notices = Vec::new();
             let mut dl = PathBuf::from(&settings.download_dir);
             if let Err(e) = std::fs::create_dir_all(&dl) {
@@ -1218,6 +1251,8 @@ pub fn run() {
             tauri::async_runtime::spawn(upload_accounting_loop(shared.clone()));
             tauri::async_runtime::spawn(unpack::run(shared.clone()));
             shared.restart_upnp();
+            tray::apply(app.handle(), tray_icon);
+            tauri::async_runtime::spawn(tray::speeds_loop(app.handle().clone(), shared.clone()));
             tauri::async_runtime::spawn(watch::watch_loop(shared.clone()));
             tauri::async_runtime::spawn(rss::rss_loop(shared.clone()));
 
@@ -1247,6 +1282,7 @@ pub fn run() {
             update::update_pending,
             update::update_check,
             update::update_install,
+            i18n::ui_language,
             map::map_download_db,
             add_torrent,
             add_torrent_bytes,
@@ -1309,6 +1345,9 @@ pub fn run() {
             }
             #[cfg(target_os = "macos")]
             tauri::RunEvent::Opened { urls } => handler::open(app, urls),
+            // A click on the Dock icon brings back a window hidden behind the tray icon.
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen { .. } => tray::show_window(app),
             _ => {}
         });
 }
