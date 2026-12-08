@@ -1538,11 +1538,13 @@ fn free_space(dir: &Path) -> Option<u64> {
 /// only reads tar archives.
 fn bsdtar() -> std::ffi::OsString {
     #[cfg(target_os = "macos")]
-    return "/usr/bin/tar".into();
+    {
+        "/usr/bin/tar".into()
+    }
     #[cfg(windows)]
     {
         let root = std::env::var_os("SystemRoot").unwrap_or_else(|| "C:\\Windows".into());
-        return Path::new(&root).join("System32").join("tar.exe").into_os_string();
+        Path::new(&root).join("System32").join("tar.exe").into_os_string()
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
