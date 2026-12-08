@@ -32,6 +32,22 @@ use librqbit::{
 const LISTEN_PORT: u16 = 51413;
 /// How long adding a magnet waits for its metadata from the swarm.
 const METADATA_WAIT: Duration = Duration::from_secs(5 * 60);
+/// How long a peer gets to answer a connection. Most addresses from the DHT and
+/// trackers are stale, and each pending attempt takes one of the torrent's peer
+/// slots: librqbit's 10 s left a new torrent waiting on dead peers.
+const PEER_CONNECT_TIMEOUT: Duration = Duration::from_secs(4);
+/// Well-known open trackers, added to public torrents when the setting is on:
+/// a magnet with few or dead trackers otherwise waits on the DHT for its peers.
+const PUBLIC_TRACKERS: [&str; 8] = [
+    "udp://tracker.opentrackr.org:1337/announce",
+    "udp://open.stealth.si:80/announce",
+    "udp://tracker.torrent.eu.org:451/announce",
+    "udp://exodus.desync.com:6969/announce",
+    "udp://open.demonii.com:1337/announce",
+    "udp://explodie.org:6969/announce",
+    "udp://tracker.tiny-vps.com:6969/announce",
+    "https://tracker.opentrackr.org:443/announce",
+];
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri::{Manager, State};
@@ -87,6 +103,8 @@ struct Settings {
     blocklist_url: String,
     /// Trackers added to every public torrent, one URL per line.
     extra_trackers: String,
+    /// Also add PUBLIC_TRACKERS to every public torrent.
+    public_trackers: bool,
     /// Most peers per torrent; 0 = librqbit's default.
     peer_limit: u32,
     /// Peer connection encryption (MSE): "preferred", "required" or "off".
@@ -120,6 +138,7 @@ impl Default for Settings {
             proxy_url: String::new(),
             blocklist_url: String::new(),
             extra_trackers: String::new(),
+            public_trackers: true,
             peer_limit: 0,
             encryption: "preferred".into(),
             torrent_extract: false,
@@ -436,6 +455,27 @@ impl Shared {
         self.session.ratelimits.set_download_bps(kbps_to_bps(d));
         self.session.ratelimits.set_upload_bps(kbps_to_bps(u));
     }
+}
+
+/// Trackers the session adds to every public torrent: the user's own, then the
+/// well-known open ones unless turned off.
+fn session_trackers(settings: &Settings) -> HashSet<reqwest::Url> {
+    let builtin = PUBLIC_TRACKERS.iter().filter(|_| settings.public_trackers).copied();
+    settings
+        .extra_trackers
+        .lines()
+        .chain(builtin)
+        .filter_map(|l| reqwest::Url::parse(l.trim()).ok())
+        .collect()
+}
+
+#[cfg(test)]
+#[test]
+fn public_trackers_follow_the_setting() {
+    let mut settings = Settings { extra_trackers: "udp://mine.example:1/announce\nnot a url".into(), ..Default::default() };
+    assert_eq!(session_trackers(&settings).len(), PUBLIC_TRACKERS.len() + 1);
+    settings.public_trackers = false;
+    assert_eq!(session_trackers(&settings).len(), 1);
 }
 
 /// Local wall-clock minutes-from-midnight. Shells out to `date` to avoid a
@@ -1017,8 +1057,7 @@ pub fn run() {
             let proxy_url = Some(settings.proxy_url.trim().to_string()).filter(|u| !u.is_empty());
             let blocklist_url = Some(settings.blocklist_url.trim().to_string()).filter(|u| !u.is_empty());
             // Session-wide trackers: librqbit leaves private torrents to their own.
-            let extra_trackers: HashSet<reqwest::Url> =
-                settings.extra_trackers.lines().filter_map(|l| reqwest::Url::parse(l.trim()).ok()).collect();
+            let extra_trackers = session_trackers(&settings);
             let session_opts = |with_listener: bool, with_extras: bool| {
                 let mut opts = SessionOptions {
                 fastresume: true,
@@ -1067,11 +1106,17 @@ pub fn run() {
                 };
                 // A proxy or block list that fails stops the whole session from
                 // starting, so a retry goes without them.
-                if with_extras {
-                    opts.connect = proxy_url.clone().map(|proxy_url| librqbit::ConnectionOptions {
-                        proxy_url: Some(proxy_url),
+                opts.connect = Some(librqbit::ConnectionOptions {
+                    peer_opts: Some(librqbit::PeerConnectionOptions {
+                        connect_timeout: Some(PEER_CONNECT_TIMEOUT),
                         ..Default::default()
-                    });
+                    }),
+                    ..Default::default()
+                });
+                if with_extras {
+                    if let Some(connect) = opts.connect.as_mut() {
+                        connect.proxy_url = proxy_url.clone();
+                    }
                     opts.blocklist_url = blocklist_url.clone();
                 }
                 if !with_listener {
