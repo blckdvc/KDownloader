@@ -37,7 +37,11 @@ fn archives(files: &[PathBuf]) -> Vec<Archive> {
         volumes.sort();
         let Some((1, lead)) = volumes.first().cloned() else { continue };
         let name = lead.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
-        found.push(Archive { lead, volumes: volumes.into_iter().map(|(_, f)| f).collect(), stem: links::package_name(&name) });
+        found.push(Archive {
+            lead,
+            volumes: volumes.into_iter().map(|(_, f)| f).collect(),
+            stem: links::package_name(&name),
+        });
     }
     found
 }
@@ -107,8 +111,11 @@ pub async fn run(shared: Shared) {
         let now: Vec<(String, bool, Arc<librqbit::ManagedTorrent>)> = shared.session().with_torrents(|it| {
             it.map(|(_, h)| (format!("{:?}", h.info_hash()), h.stats_brief().finished, h.clone())).collect()
         });
-        let (extract, delete) =
-            shared.settings.lock().map(|s| (s.torrent_extract, s.torrent_extract && s.torrent_delete_archive)).unwrap_or_default();
+        let (extract, delete) = shared
+            .settings
+            .lock()
+            .map(|s| (s.torrent_extract, s.torrent_extract && s.torrent_delete_archive))
+            .unwrap_or_default();
         let mut seen = HashMap::with_capacity(now.len());
         for (hash, done, handle) in now {
             if done && finished.get(&hash) == Some(&false) {
@@ -145,7 +152,11 @@ mod tests {
         let mut found = archives(&files);
         found.sort_by(|a, b| a.lead.cmp(&b.lead));
         let leads: Vec<&str> = found.iter().map(|a| a.lead.to_str().unwrap()).collect();
-        assert_eq!(leads, ["/t/Old/old.rar", "/t/Show/show.part1.rar", "/t/extras.zip"], "a set without its first volume is skipped");
+        assert_eq!(
+            leads,
+            ["/t/Old/old.rar", "/t/Show/show.part1.rar", "/t/extras.zip"],
+            "a set without its first volume is skipped"
+        );
         assert_eq!(found[0].volumes.len(), 2);
         assert_eq!(found[1].volumes.len(), 2);
         assert_eq!(found[1].stem, "show");

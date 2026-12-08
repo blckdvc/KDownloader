@@ -21,7 +21,11 @@ fn is_french(locale: &str) -> bool {
 
 /// The language in use, for the window.
 pub fn current() -> &'static str {
-    if FRENCH.load(Ordering::Relaxed) { "fr" } else { "en" }
+    if FRENCH.load(Ordering::Relaxed) {
+        "fr"
+    } else {
+        "en"
+    }
 }
 
 #[tauri::command]

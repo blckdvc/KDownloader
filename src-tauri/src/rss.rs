@@ -3,10 +3,7 @@
 use super::*;
 
 fn child_text(node: roxmltree::Node, tag: &str) -> Option<String> {
-    node.children()
-        .find(|c| c.has_tag_name(tag))
-        .and_then(|c| c.text())
-        .map(|s| s.trim().to_string())
+    node.children().find(|c| c.has_tag_name(tag)).and_then(|c| c.text()).map(|s| s.trim().to_string())
 }
 
 /// Picks the torrent/magnet URL out of an RSS <item>.
@@ -49,11 +46,7 @@ async fn rss_poll_once(shared: &Shared) {
             Ok(d) => d,
             Err(_) => continue,
         };
-        let regexes: Vec<regex::Regex> = feed
-            .rules
-            .iter()
-            .filter_map(|r| regex::Regex::new(r).ok())
-            .collect();
+        let regexes: Vec<regex::Regex> = feed.rules.iter().filter_map(|r| regex::Regex::new(r).ok()).collect();
         for item in doc.descendants().filter(|n| n.has_tag_name("item")) {
             let title = child_text(item, "title").unwrap_or_default();
             let Some(url) = item_torrent_url(item) else { continue };
@@ -67,11 +60,8 @@ async fn rss_poll_once(shared: &Shared) {
             if !feed.rules.is_empty() && !regexes.iter().any(|re| re.is_match(&title)) {
                 continue;
             }
-            let opts = AddOpts {
-                category: feed.category.clone(),
-                save_path: feed.save_path.clone(),
-                ..Default::default()
-            };
+            let opts =
+                AddOpts { category: feed.category.clone(), save_path: feed.save_path.clone(), ..Default::default() };
             if shared.add_source(url, opts).await.is_ok() {
                 if let Ok(mut seen) = shared.rss_seen.lock() {
                     seen.insert(guid);
@@ -87,11 +77,7 @@ pub async fn rss_loop(shared: Shared) {
     tokio::time::sleep(Duration::from_secs(10)).await;
     let mut mins: u32 = 0;
     loop {
-        let interval = shared
-            .settings
-            .lock()
-            .map(|s| s.rss_interval_min.max(1))
-            .unwrap_or(15);
+        let interval = shared.settings.lock().map(|s| s.rss_interval_min.max(1)).unwrap_or(15);
         if mins % interval == 0 {
             rss_poll_once(&shared).await;
         }

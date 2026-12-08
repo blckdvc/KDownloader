@@ -6,7 +6,12 @@ use tauri::{AppHandle, Runtime};
 
 use crate::i18n::tr;
 
-fn item<R: Runtime>(app: &AppHandle<R>, id: &str, text: &str, keys: Option<&str>) -> tauri::Result<tauri::menu::MenuItem<R>> {
+fn item<R: Runtime>(
+    app: &AppHandle<R>,
+    id: &str,
+    text: &str,
+    keys: Option<&str>,
+) -> tauri::Result<tauri::menu::MenuItem<R>> {
     let mut builder = MenuItemBuilder::with_id(id, tr(text));
     if let Some(keys) = keys {
         builder = builder.accelerator(keys);
@@ -51,7 +56,8 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&PredefinedMenuItem::close_window(app, None)?)
         .build()?;
     // Standard editing, so text fields keep copy, paste and select all.
-    let edit = SubmenuBuilder::new(app, tr("Edit")).undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let edit =
+        SubmenuBuilder::new(app, tr("Edit")).undo().redo().separator().cut().copy().paste().select_all().build()?;
     // Remove has no key here: ⌘⌫ must keep deleting text in fields. The list
     // handles Delete and ⌘⌫ itself.
     let transfers = submenu(
