@@ -48,6 +48,7 @@ const FR: &[(&str, &str)] = &[
     ("Open Torrent File…", "Ouvrir un fichier torrent…"),
     ("Add Magnet or Links…", "Ajouter un magnet ou des liens…"),
     ("Edit", "Édition"),
+    ("Search", "Rechercher"),
     ("Transfers", "Transferts"),
     ("Resume Selected", "Reprendre la sélection"),
     ("Pause Selected", "Suspendre la sélection"),

@@ -159,9 +159,11 @@ $("cat-filters").addEventListener("click", (e) => { const li = e.target.closest(
 $("tag-filters").addEventListener("click", (e) => { const li = e.target.closest("li[data-tag]"); if (li) { tagFilter = li.dataset.tag; refresh(); } });
 
 // ---- table ---------------------------------------------------------------
+const search = searchField($("search"), () => refresh());
 function visibleTorrents() {
   return torrents.filter((t) =>
     matchStatus(t, statusFilter) &&
+    search.matches(t.name, t.category, t.tags || []) &&
     (catFilter === "" || (catFilter === "\u0000none" ? !t.category : t.category === catFilter)) &&
     (tagFilter === "" || (t.tags || []).includes(tagFilter))
   );
@@ -213,6 +215,7 @@ function renderTable() {
       <td class="num">${ratio}</td>` };
   }));
   $("empty").style.display = torrents.length ? "none" : "flex";
+  $("no-match").hidden = !(torrents.length && !rows.length && search.active());
   const n = rows.length;
   setText($("count"), `${n} torrent${n === 1 ? "" : "s"}${torrents.length !== n ? ` / ${torrents.length}` : ""}`);
   $("clear-errored").disabled = !erroredIds().length;
@@ -461,7 +464,7 @@ onMenu("any", {
   about: () => $("about-open").click(),
 });
 onMenu("bandwidth", { settings: () => $("settings-btn").click() });
-onMenu("torrent", { settings: () => $("settings-btn").click() });
+onMenu("torrent", { settings: () => $("settings-btn").click(), find: () => search.focus() });
 
 // ---- detail pane ---------------------------------------------------------
 function paintSelection() {

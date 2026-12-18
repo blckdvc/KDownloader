@@ -56,8 +56,17 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         .item(&PredefinedMenuItem::close_window(app, None)?)
         .build()?;
     // Standard editing, so text fields keep copy, paste and select all.
-    let edit =
-        SubmenuBuilder::new(app, tr("Edit")).undo().redo().separator().cut().copy().paste().select_all().build()?;
+    let edit = SubmenuBuilder::new(app, tr("Edit"))
+        .undo()
+        .redo()
+        .separator()
+        .cut()
+        .copy()
+        .paste()
+        .select_all()
+        .separator()
+        .item(&item(app, "find", "Search", Some("CmdOrCtrl+F"))?)
+        .build()?;
     // Remove has no key here: ⌘⌫ must keep deleting text in fields. The list
     // handles Delete and ⌘⌫ itself.
     let transfers = submenu(

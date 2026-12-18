@@ -35,6 +35,9 @@ body {
 .add input[type="text"] { flex: 1; min-width: 100px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); color: var(--text); font-size: 13px; outline: none; }
 .add input[type="text"]:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
 .tb-actions { display: flex; align-items: center; gap: 5px; }
+.search { flex: 0 1 200px; min-width: 90px; padding: 6px 10px; border: 1px solid var(--border); border-radius: 7px; background: var(--panel-2); color: var(--text); font: inherit; font-size: 13px; outline: none; }
+.search:focus { border-color: var(--accent); box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 20%, transparent); }
+.search:not(:placeholder-shown) { border-color: var(--accent); }
 
 button { font: inherit; cursor: pointer; border: 1px solid var(--border); background: var(--panel-2); color: var(--text); border-radius: 7px; padding: 6px 11px; transition: background .12s, border-color .12s, opacity .12s; }
 button:hover:not(:disabled) { background: color-mix(in srgb, var(--accent) 10%, var(--panel-2)); }

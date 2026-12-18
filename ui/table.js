@@ -112,6 +112,33 @@ function resizableColumns({ storageKey, defaults, table, headers, headerKey, col
   });
 }
 
+// The search field above each list: rows show when every word typed appears in
+// one of their texts, ignoring case and accents. Esc empties the field.
+const fold = (text) => String(text || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+function searchField(input, onChange) {
+  let words = [];
+  input.addEventListener("input", () => {
+    words = fold(input.value).split(/\s+/).filter(Boolean);
+    onChange();
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key !== "Escape") return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (input.value) { input.value = ""; input.dispatchEvent(new Event("input")); }
+    else input.blur();
+  });
+  return {
+    active: () => words.length > 0,
+    matches: (...texts) => {
+      if (!words.length) return true;
+      const hay = texts.flat().map(fold).join("\n");
+      return words.every((w) => hay.includes(w));
+    },
+    focus: () => { input.focus(); input.select(); },
+  };
+}
+
 // Finder-style selection: returns the new set of ids, or null for a plain click.
 function nextSelection(selected, order, anchor, id, e) {
   if (e.metaKey || e.ctrlKey) {
