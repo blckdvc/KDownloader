@@ -127,6 +127,7 @@
     "Max peers per torrent": "Pairs max. par torrent", "Encryption": "Chiffrement",
     "Preferred: encrypt when the peer can": "Préféré : chiffrer quand le pair le peut", "Required: only encrypted peers": "Obligatoire : pairs chiffrés seulement",
     "Off: never encrypt": "Désactivé : ne jamais chiffrer", "Trackers added to every public torrent, one per line": "Trackers ajoutés à chaque torrent public, un par ligne",
+    "Also add well-known public trackers (finds peers faster)": "Ajouter aussi des trackers publics connus (trouve des pairs plus vite)",
     "Applied as soon as you save. The proxy carries connections to peers, not to trackers or the DHT. Peers in the block list can't connect either way. Private torrents never get the extra trackers. 0 peers keeps the default. Encryption hides BitTorrent traffic from providers that slow it down; it doesn't hide your IP address. Required loses the peers that can't encrypt.":
       "Appliqué dès l'enregistrement. Le proxy transporte les connexions aux pairs, pas aux trackers ni au DHT. Les pairs de la liste de blocage ne peuvent se connecter dans aucun sens. Les torrents privés ne reçoivent jamais les trackers supplémentaires. 0 pair garde la valeur par défaut. Le chiffrement cache le trafic BitTorrent aux fournisseurs qui le ralentissent ; il ne cache pas votre adresse IP. Obligatoire perd les pairs qui ne savent pas chiffrer.",
     "Scheduler — alternate limits during a window": "Planificateur : autres limites pendant une plage horaire",
