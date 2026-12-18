@@ -48,9 +48,8 @@ fn decrypt(jk: &str, crypted: &str) -> Option<String> {
     // Form decoding turns the `+` of base64 into spaces.
     let clean: String = crypted.split_whitespace().collect::<Vec<_>>().join("+");
     let mut data = base64::engine::general_purpose::STANDARD.decode(clean).ok()?;
-    let plain = cbc::Decryptor::<aes::Aes128>::new(&key.into(), &key.into())
-        .decrypt_padded_mut::<NoPadding>(&mut data)
-        .ok()?;
+    let plain =
+        cbc::Decryptor::<aes::Aes128>::new(&key.into(), &key.into()).decrypt_padded_mut::<NoPadding>(&mut data).ok()?;
     Some(String::from_utf8_lossy(plain).trim_end_matches('\0').to_string())
 }
 
@@ -161,7 +160,8 @@ mod tests {
         let client = reqwest::Client::new();
 
         let body = |crypted: &str| {
-            let enc = |s: &str| percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string();
+            let enc =
+                |s: &str| percent_encoding::utf8_percent_encode(s, percent_encoding::NON_ALPHANUMERIC).to_string();
             format!("source=https%3A%2F%2Ffilecrypt.cc%2Fx&jk={}&crypted={}", enc(JK), enc(crypted))
         };
         for (origin, trusted) in [("https://filecrypt.cc", true), ("https://evil.example", false)] {
@@ -179,7 +179,8 @@ mod tests {
             assert_eq!(last.0, "https://filecrypt.cc/x");
             assert_eq!(last.2, trusted);
         }
-        let rebound = client.post(format!("{base}/flash/add")).header("Host", "evil.example:9666").body("urls=x").send().await;
+        let rebound =
+            client.post(format!("{base}/flash/add")).header("Host", "evil.example:9666").body("urls=x").send().await;
         assert!(rebound.is_err() || rebound.unwrap().text().await.unwrap_or_default().is_empty());
         let check = client.get(format!("{base}/jdcheck.js")).send().await.unwrap();
         assert_eq!(check.text().await.unwrap(), "jdownloader=true;\r\n");

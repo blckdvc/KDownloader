@@ -280,9 +280,11 @@ function sortValue(item, col) {
   }
 }
 
+// Searching looks in the download list, so typing there leaves the Link Grabber.
+const search = searchField($("search"), () => { if (grabberOpen) openGrabber(false); refresh(); });
 function renderTable() {
   const rows = items
-    .filter((i) => matchStatus(i, statusFilter) && (packageFilter === "" || i.package === packageFilter))
+    .filter((i) => matchStatus(i, statusFilter) && (packageFilter === "" || i.package === packageFilter) && search.matches(i.name, i.package))
     .sort((a, b) => {
       const x = sortValue(a, sort.col), y = sortValue(b, sort.col);
       return x < y ? -sort.dir : x > y ? sort.dir : 0;
@@ -311,6 +313,7 @@ function renderTable() {
       <td class="dd-clip" title="${esc(item.package)}">${esc(item.package)}</td>` };
   }));
   $("empty").style.display = items.length ? "none" : "flex";
+  $("no-match").hidden = !(items.length && !rows.length && search.active());
   const n = rows.length;
   setText($("count"), `${n} download${n === 1 ? "" : "s"}${items.length !== n ? ` / ${items.length}` : ""}`);
   document.querySelectorAll("#dd-queue-view th[data-dd-sort]").forEach((th) => {
@@ -539,6 +542,7 @@ onMenu("direct", {
   "remove-trash": () => (grabberOpen ? removeGrabbed() : selectedIds.size && confirmTrash([...selectedIds])),
   settings: () => $("settings-btn").click(),
   "add-links": () => $("links").focus(),
+  find: () => search.focus(),
 });
 onMenu("any", {
   "tab-torrent": () => showApp("torrent"),

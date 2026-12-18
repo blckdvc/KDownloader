@@ -37,12 +37,14 @@ pub fn open(target: impl AsRef<OsStr>) -> Result<(), String> {
 /// Shows a file selected in Finder or Explorer; on Linux, opens its folder.
 pub fn reveal(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "macos")]
-    return command("open").arg("-R").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string());
+    {
+        command("open").arg("-R").arg(path).spawn().map(|_| ()).map_err(|e| e.to_string())
+    }
     #[cfg(windows)]
     {
         let mut select = std::ffi::OsString::from("/select,");
         select.push(path);
-        return command("explorer").arg(select).spawn().map(|_| ()).map_err(|e| e.to_string());
+        command("explorer").arg(select).spawn().map(|_| ()).map_err(|e| e.to_string())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     open(path.parent().unwrap_or(path))

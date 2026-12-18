@@ -96,9 +96,7 @@ pub mod mac {
         let scheme = NSString::from_str(MAGNET);
         // SAFETY: the scheme is a live NSString, toll-free bridged to CFString, and the
         // result is an owned CFString or null, which `from_raw` handles.
-        let handler = unsafe {
-            Retained::<NSString>::from_raw(LSCopyDefaultHandlerForURLScheme(cf(&scheme)).cast())
-        };
+        let handler = unsafe { Retained::<NSString>::from_raw(LSCopyDefaultHandlerForURLScheme(cf(&scheme)).cast()) };
         handler.map(|h| h.to_string())
     }
 

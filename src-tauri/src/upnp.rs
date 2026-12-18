@@ -66,10 +66,7 @@ fn parse_route_print(text: &str) -> Option<Ipv4Addr> {
 /// Absolute path: a Finder-launched app has a minimal PATH.
 #[cfg(not(any(target_os = "linux", windows)))]
 fn default_gateway() -> Option<Ipv4Addr> {
-    let out = std::process::Command::new("/sbin/route")
-        .args(["-n", "get", "default"])
-        .output()
-        .ok()?;
+    let out = std::process::Command::new("/sbin/route").args(["-n", "get", "default"]).output().ok()?;
     let s = String::from_utf8(out.stdout).ok()?;
     for line in s.lines() {
         if let Some(rest) = line.trim().strip_prefix("gateway:") {
@@ -92,10 +89,7 @@ fn local_ipv4(dev: Option<&str>) -> Option<Ipv4Addr> {
     let _ = dev;
     #[cfg(target_os = "macos")]
     if let Some(dev) = dev {
-        if let Ok(out) = std::process::Command::new("/usr/sbin/ipconfig")
-            .args(["getifaddr", dev])
-            .output()
-        {
+        if let Ok(out) = std::process::Command::new("/usr/sbin/ipconfig").args(["getifaddr", dev]).output() {
             if let Ok(s) = String::from_utf8(out.stdout) {
                 if let Ok(ip) = s.trim().parse() {
                     return Some(ip);
@@ -103,9 +97,7 @@ fn local_ipv4(dev: Option<&str>) -> Option<Ipv4Addr> {
             }
         }
     }
-    let target = default_gateway()
-        .map(|gw| format!("{gw}:1900"))
-        .unwrap_or_else(|| "8.8.8.8:80".to_string());
+    let target = default_gateway().map(|gw| format!("{gw}:1900")).unwrap_or_else(|| "8.8.8.8:80".to_string());
     let sock = UdpSocket::bind("0.0.0.0:0").ok()?;
     sock.connect(&target).ok()?;
     match sock.local_addr().ok()?.ip() {
@@ -177,13 +169,7 @@ fn resolve_url(location: &str, base: Option<&str>, control: &str) -> String {
 /// Fetch and parse the IGD description, picking the WAN connection service
 /// (either version). Returns its absolute control URL + service type.
 async fn fetch_igd(http: &reqwest::Client, location: &str, local_ip: Ipv4Addr) -> Result<Igd> {
-    let xml = http
-        .get(location)
-        .timeout(Duration::from_secs(8))
-        .send()
-        .await?
-        .text()
-        .await?;
+    let xml = http.get(location).timeout(Duration::from_secs(8)).send().await?.text().await?;
     let doc = roxmltree::Document::parse(&xml).context("parse IGD description")?;
     let base = doc
         .descendants()
@@ -223,20 +209,14 @@ async fn fetch_igd(http: &reqwest::Client, location: &str, local_ip: Ipv4Addr) -
         }
     }
     let (service_type, control) = found.ok_or_else(|| anyhow!("no WAN connection service"))?;
-    Ok(Igd {
-        control_url: resolve_url(location, base.as_deref(), &control),
-        service_type,
-        local_ip,
-    })
+    Ok(Igd { control_url: resolve_url(location, base.as_deref(), &control), service_type, local_ip })
 }
 
 async fn add_mapping(http: &reqwest::Client, igd: &Igd, port: u16, proto: &str) -> Result<()> {
     match add_mapping_for(http, igd, port, proto, LEASE_SECS).await {
         // Many older routers refuse timed leases (error 725) and only take
         // permanent ones; renewing it keeps it pointed at us.
-        Err(e) if e.to_string() == PERMANENT_ONLY => {
-            add_mapping_for(http, igd, port, proto, 0).await
-        }
+        Err(e) if e.to_string() == PERMANENT_ONLY => add_mapping_for(http, igd, port, proto, 0).await,
         other => other,
     }
 }
@@ -306,10 +286,7 @@ pub async fn run(http: reqwest::Client, port: u16, dev: Option<String>, map_udp:
                     }
                     match tcp {
                         Ok(()) => {
-                            info!(
-                                "upnp: forwarded port {port} via {} (client {})",
-                                igd.service_type, igd.local_ip
-                            );
+                            info!("upnp: forwarded port {port} via {} (client {})", igd.service_type, igd.local_ip);
                             None
                         }
                         Err(e) => Some(e),

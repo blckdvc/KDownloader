@@ -94,7 +94,7 @@ impl MapHistory {
 }
 
 fn live_counters(shared: &Shared) -> Counters {
-    shared.session.with_torrents(|it| {
+    shared.session().with_torrents(|it| {
         let mut counters = HashMap::new();
         for (id, handle) in it {
             let Some(live) = handle.live() else { continue };

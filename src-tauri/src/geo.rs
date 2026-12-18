@@ -4,8 +4,8 @@
 //! app's folder when the user asks for it: no address is ever sent anywhere to
 //! be located. The user's own place comes from the Mac's time zone.
 
-use maxminddb::Reader;
 use maxminddb::Mmap;
+use maxminddb::Reader;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::io::Write;
@@ -192,7 +192,11 @@ fn unpack(gz: &Path, dir: &Path) -> Result<(), String> {
 fn is_public(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            !(v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.is_unspecified() || v4.is_broadcast()
+            !(v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
                 || v4.octets()[0] == 100 && (v4.octets()[1] & 0xc0) == 64)
         }
         IpAddr::V6(v6) => {
@@ -261,7 +265,8 @@ mod tests {
     fn knows_the_month() {
         // 2026-11-08
         assert_eq!(year_month(UNIX_EPOCH + Duration::from_secs(1_794_134_400)), (2026, 11));
-        assert_eq!(year_month(UNIX_EPOCH + Duration::from_secs(951_782_400)), (2000, 2)); // 2000-02-29
+        assert_eq!(year_month(UNIX_EPOCH + Duration::from_secs(951_782_400)), (2000, 2));
+        // 2000-02-29
     }
 
     #[test]

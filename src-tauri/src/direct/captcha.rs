@@ -20,8 +20,14 @@ const REPORT_HOST: &str = "kdownloader.invalid";
 /// Domains the popup may navigate to besides the protector: captcha providers.
 /// Anything else that takes over the page is an ad.
 const CAPTCHA_HOSTS: [&str; 8] = [
-    "google.com", "gstatic.com", "recaptcha.net", "hcaptcha.com",
-    "cloudflare.com", "cutcaptcha.net", "keycaptcha.com", "solvemedia.com",
+    "google.com",
+    "gstatic.com",
+    "recaptcha.net",
+    "hcaptcha.com",
+    "cloudflare.com",
+    "cutcaptcha.net",
+    "keycaptcha.com",
+    "solvemedia.com",
 ];
 
 /// Reports only links to known hosters: a navigation, even a cancelled one, can
@@ -430,7 +436,14 @@ pub fn start_click_n_load(app: AppHandle) {
 
 /// Lists the file the page window finished downloading under the page's link,
 /// takes that link out of the Link Grabber, then closes the window.
-fn on_browser_download(app: AppHandle, label: String, source: String, url: String, target: Option<PathBuf>, success: bool) {
+fn on_browser_download(
+    app: AppHandle,
+    label: String,
+    source: String,
+    url: String,
+    target: Option<PathBuf>,
+    success: bool,
+) {
     match target.filter(|t| success && t.exists()) {
         Some(path) => {
             tracing::info!("browser download finished: {}", path.display());
@@ -527,8 +540,7 @@ fn belongs_to_page(target: &Url, page: &Url) -> bool {
         return true;
     }
     let page_host = page.host_str().unwrap_or("");
-    in_domain(host, page_host.trim_start_matches("www."))
-        || CAPTCHA_HOSTS.iter().any(|d| in_domain(host, d))
+    in_domain(host, page_host.trim_start_matches("www.")) || CAPTCHA_HOSTS.iter().any(|d| in_domain(host, d))
 }
 
 #[tauri::command]
@@ -581,7 +593,11 @@ pub async fn dd_open_captcha(app: AppHandle, url: String) -> Result<(), String> 
         builder = builder.user_agent(links::BROWSER_UA).on_download(move |_, event| {
             match event {
                 DownloadEvent::Requested { url, destination } => {
-                    tracing::info!("page window download requested: {} -> {}", url.host_str().unwrap_or(""), destination.display());
+                    tracing::info!(
+                        "page window download requested: {} -> {}",
+                        url.host_str().unwrap_or(""),
+                        destination.display()
+                    );
                     if !matches!(url.scheme(), "http" | "https") {
                         return false;
                     }
@@ -600,31 +616,47 @@ pub async fn dd_open_captcha(app: AppHandle, url: String) -> Result<(), String> 
                     let target = saving.lock().unwrap().remove(url.as_str());
                     let (app, label, source) = (dl_app.clone(), dl_label.clone(), dl_source.clone());
                     let url = url.to_string();
-                    tauri::async_runtime::spawn(async move { on_browser_download(app, label, source, url, target, success) });
+                    tauri::async_runtime::spawn(async move {
+                        on_browser_download(app, label, source, url, target, success)
+                    });
                     true
                 }
                 _ => true,
             }
         });
     }
-    let found = Arc::new(Found { archive: workupload && nav_page.path().starts_with("/archive/"), ..Default::default() });
+    let found =
+        Arc::new(Found { archive: workupload && nav_page.path().starts_with("/archive/"), ..Default::default() });
     builder
         .initialization_script(&script)
         .on_navigation(move |target| {
             // The site's page leads to its file wherever it's served from.
             if browser_host {
-                tracing::debug!("page window navigates to {}{}", target.host_str().unwrap_or(target.scheme()), target.path());
+                tracing::debug!(
+                    "page window navigates to {}{}",
+                    target.host_str().unwrap_or(target.scheme()),
+                    target.path()
+                );
                 if links::is_buzzheavier_file(target) || links::is_workupload_file(target) {
                     // The archive page may hand a file over twice.
                     if found.seen.lock().unwrap().insert(target.path().to_string()) {
                         found.pending.fetch_add(1, Ordering::SeqCst);
-                        let job = on_file_found(nav_app.clone(), nav_label.clone(), nav_source.clone(), target.clone(), found.clone());
+                        let job = on_file_found(
+                            nav_app.clone(),
+                            nav_label.clone(),
+                            nav_source.clone(),
+                            target.clone(),
+                            found.clone(),
+                        );
                         tauri::async_runtime::spawn(job);
                     }
                     return false;
                 }
                 if target.host_str() == Some(REPORT_HOST) && target.path() == "/debug" {
-                    tracing::debug!("page window state: {}", percent_decode_str(target.fragment().unwrap_or("")).decode_utf8_lossy());
+                    tracing::debug!(
+                        "page window state: {}",
+                        percent_decode_str(target.fragment().unwrap_or("")).decode_utf8_lossy()
+                    );
                     return false;
                 }
                 if target.host_str() == Some(REPORT_HOST) {
@@ -636,7 +668,13 @@ pub async fn dd_open_captcha(app: AppHandle, url: String) -> Result<(), String> 
                     if let Some(file) = file {
                         if found.seen.lock().unwrap().insert(file.path().to_string()) {
                             found.pending.fetch_add(1, Ordering::SeqCst);
-                            let job = on_file_found(nav_app.clone(), nav_label.clone(), nav_source.clone(), file, found.clone());
+                            let job = on_file_found(
+                                nav_app.clone(),
+                                nav_label.clone(),
+                                nav_source.clone(),
+                                file,
+                                found.clone(),
+                            );
                             tauri::async_runtime::spawn(job);
                         }
                         return false;
@@ -748,7 +786,10 @@ mod tests {
     #[test]
     fn reports_keep_file_links_only() {
         let text = "https://rapidgator.net/file/abc https://ddownload.com/xyz/f.rar https://rapidgator.net/ https://ddownload.com/free334766.html";
-        let report = format!("https://{REPORT_HOST}/links#{}", percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC));
+        let report = format!(
+            "https://{REPORT_HOST}/links#{}",
+            percent_encoding::utf8_percent_encode(text, percent_encoding::NON_ALPHANUMERIC)
+        );
         assert_eq!(
             reported_links(&Url::parse(&report).unwrap()),
             ["https://rapidgator.net/file/abc", "https://ddownload.com/xyz/f.rar"]

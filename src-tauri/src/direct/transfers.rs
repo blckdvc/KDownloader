@@ -8,10 +8,10 @@
 use aes::cipher::{BlockDecrypt, BlockDecryptMut, KeyInit, KeyIvInit, StreamCipher, StreamCipherSeek};
 use base64::Engine as _;
 use reqwest::Client;
+use reqwest::Url;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::time::Duration;
-use reqwest::Url;
 
 const MEGA_API: &str = "https://g.api.mega.co.nz/cs";
 
@@ -50,11 +50,15 @@ pub struct Entry {
 }
 
 fn b64(s: &str) -> Option<Vec<u8>> {
-    let clean: String = s.trim_end_matches('=').chars().map(|c| match c {
-        '+' => '-',
-        '/' => '_',
-        c => c,
-    }).collect();
+    let clean: String = s
+        .trim_end_matches('=')
+        .chars()
+        .map(|c| match c {
+            '+' => '-',
+            '/' => '_',
+            c => c,
+        })
+        .collect();
     base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(clean).ok()
 }
 
@@ -97,10 +101,9 @@ pub fn parse(url: &str) -> Option<Link> {
         // Older links: #!<h>!<key> and #F!<h>!<key>[!<node>].
         let parts: Vec<&str> = fragment.split('!').collect();
         return match parts.as_slice() {
-            ["", handle, key] => Some(Link::MegaFile {
-                handle: handle.to_string(),
-                key: b64(key).filter(|k| k.len() == 32)?,
-            }),
+            ["", handle, key] => {
+                Some(Link::MegaFile { handle: handle.to_string(), key: b64(key).filter(|k| k.len() == 32)? })
+            }
             ["F", handle, key, rest @ ..] => Some(Link::MegaFolder {
                 handle: handle.to_string(),
                 key: b64(key).filter(|k| k.len() == 16)?,
@@ -120,7 +123,8 @@ pub fn parse(url: &str) -> Option<Link> {
             ["open" | "uc" | "download"] => u.query_pairs().find(|(k, _)| k == "id").map(|(_, v)| v.into_owned()),
             _ => None,
         };
-        return id.filter(|id| id.len() >= 10 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
+        return id
+            .filter(|id| id.len() >= 10 && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_'))
             .map(|id| Link::GoogleDrive { id });
     }
     if host_is(&u, &["dropbox.com"]) && !host_is(&u, &["dl.dropboxusercontent.com"]) {
@@ -241,13 +245,22 @@ async fn mega(http: &Client, scope: &str, command: Value) -> Result<Value, Strin
         let body: Value = match sent {
             Ok(r) => match r.json().await {
                 Ok(v) => v,
-                Err(e) => { last = e.to_string(); continue; }
+                Err(e) => {
+                    last = e.to_string();
+                    continue;
+                }
             },
-            Err(e) => { last = format!("connection: {e}"); continue; }
+            Err(e) => {
+                last = format!("connection: {e}");
+                continue;
+            }
         };
         let answer = body.get(0).cloned().unwrap_or(body);
         match answer.as_i64() {
-            Some(-3) | Some(-6) => { last = mega_error(-18); continue; }
+            Some(-3) | Some(-6) => {
+                last = mega_error(-18);
+                continue;
+            }
             Some(code) if code < 0 => return Err(mega_error(code)),
             _ => return Ok(answer),
         }
@@ -423,7 +436,10 @@ async fn resolve_wetransfer(http: &Client, url: &str) -> Result<Resolved, String
     match answer["direct_link"].as_str() {
         Some(link) => Ok(Resolved { url: link.to_string(), cipher: None }),
         None if status.as_u16() == 404 => Err("This transfer doesn't exist anymore".into()),
-        None => Err(answer["message"].as_str().map(str::to_string).unwrap_or_else(|| format!("WeTransfer refused the download ({status})"))),
+        None => Err(answer["message"]
+            .as_str()
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("WeTransfer refused the download ({status})"))),
     }
 }
 
@@ -501,7 +517,8 @@ async fn resolve_drive(http: &Client, id: &str) -> Result<Resolved, String> {
     if r.status().is_server_error() {
         return Err(format!("Google Drive is temporarily unavailable ({})", r.status()));
     }
-    let html = r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
+    let html =
+        r.headers().get("content-type").and_then(|v| v.to_str().ok()).is_some_and(|t| t.starts_with("text/html"));
     if !html {
         return Ok(Resolved { url: url.to_string(), cipher: None });
     }
@@ -520,8 +537,11 @@ async fn resolve_drive(http: &Client, id: &str) -> Result<Resolved, String> {
 /// A Dropbox share link turned into its download: `dl=1`, keeping its key.
 fn dropbox_download(url: &str) -> Option<String> {
     let mut u = Url::parse(url).ok()?;
-    let kept: Vec<(String, String)> =
-        u.query_pairs().filter(|(k, _)| k != "dl" && k != "raw").map(|(k, v)| (k.into_owned(), v.into_owned())).collect();
+    let kept: Vec<(String, String)> = u
+        .query_pairs()
+        .filter(|(k, _)| k != "dl" && k != "raw")
+        .map(|(k, v)| (k.into_owned(), v.into_owned()))
+        .collect();
     u.query_pairs_mut().clear().extend_pairs(kept).append_pair("dl", "1");
     u.set_fragment(None);
     Some(u.to_string())
@@ -584,7 +604,10 @@ mod tests {
             parse("https://mega.nz/folder/abc#AAAAAAAAAAAAAAAAAAAAAA/file/xyz"),
             Some(Link::MegaFolder { node: Some(n), .. }) if n == "xyz"
         ));
-        assert!(matches!(parse("https://mega.nz/#F!abc!AAAAAAAAAAAAAAAAAAAAAA"), Some(Link::MegaFolder { node: None, .. })));
+        assert!(matches!(
+            parse("https://mega.nz/#F!abc!AAAAAAAAAAAAAAAAAAAAAA"),
+            Some(Link::MegaFolder { node: None, .. })
+        ));
         assert!(parse("https://mega.nz/file/abc").is_none(), "a file link needs its key");
         assert!(parse("https://mega.nz/").is_none());
         assert!(matches!(parse("https://we.tl/t-AbCdEf123"), Some(Link::WeTransfer { .. })));
@@ -605,7 +628,10 @@ mod tests {
         assert_eq!(drive(&format!("https://drive.google.com/file/d/{id}/view?usp=sharing")).as_deref(), Some(id));
         assert_eq!(drive(&format!("https://drive.google.com/open?id={id}")).as_deref(), Some(id));
         assert_eq!(drive(&format!("https://drive.google.com/uc?export=download&id={id}")).as_deref(), Some(id));
-        assert_eq!(drive(&format!("https://drive.usercontent.google.com/download?id={id}&export=download")).as_deref(), Some(id));
+        assert_eq!(
+            drive(&format!("https://drive.usercontent.google.com/download?id={id}&export=download")).as_deref(),
+            Some(id)
+        );
         assert_eq!(drive("https://drive.google.com/drive/folders/1AbCdEfGhIjKlMnOp"), None, "folders aren't handled");
         assert_eq!(drive("https://docs.google.com/document/d/1AbCdEfGhIjKlMnOp/edit"), None);
         for share in [
@@ -707,7 +733,8 @@ mod tests {
     #[ignore]
     async fn live_mediafire() {
         let http = Client::builder().user_agent("KDownloader/test").build().unwrap();
-        let url = "https://www.mediafire.com/file/nd17vkv1nfu8jjw/LogicAssistant-1.1.1-Beta-2-Build-1108-Share.zip/file";
+        let url =
+            "https://www.mediafire.com/file/nd17vkv1nfu8jjw/LogicAssistant-1.1.1-Beta-2-Build-1108-Share.zip/file";
         let resolved = resolve(&http, url).await.unwrap();
         assert!(resolved.url.contains(".mediafire.com/"), "{}", resolved.url);
         let r = http.get(&resolved.url).header("Range", "bytes=0-3").send().await.unwrap();

@@ -15,7 +15,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, State};
 
-
 #[derive(Serialize)]
 pub struct AccountView {
     id: Provider,
@@ -145,24 +144,14 @@ pub async fn dd_list_accounts(engine: State<'_, Engine>) -> Result<Vec<AccountVi
             },
             None => (None, None),
         };
-        views.push(AccountView {
-            id: provider,
-            name: provider.name(),
-            connected: key.is_some(),
-            account,
-            error,
-        });
+        views.push(AccountView { id: provider, name: provider.name(), connected: key.is_some(), account, error });
     }
     Ok(views)
 }
 
 /// A key is stored only once the service has accepted it.
 #[tauri::command]
-pub async fn dd_connect_account(
-    engine: State<'_, Engine>,
-    provider: Provider,
-    key: String,
-) -> Result<Account, String> {
+pub async fn dd_connect_account(engine: State<'_, Engine>, provider: Provider, key: String) -> Result<Account, String> {
     let key = key.trim().to_string();
     let account = engine.accounts().verify(provider, &key).await.map_err(|e| match e {
         ApiError::Auth(_) => "This API key was rejected.".to_string(),

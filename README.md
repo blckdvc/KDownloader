@@ -187,6 +187,9 @@ and ⌥⌘⌫ (move to Trash). Press **?** for the full list.
 - API keys in the Keychain
 - Notifications when downloads finish
 - A speed meter on the Dock icon
+- An optional icon in the menu bar with the current speeds, to pause or resume everything
+  (Settings → Application). While it's shown, closing the window keeps KDownloader running.
+- In English or French, following the system or your choice in Settings → Application
 - A map of where transfers go, with locations computed offline
 - Show in Finder, and deleted files go to the Trash
 
@@ -235,7 +238,8 @@ The same [release](https://github.com/blckdvc/KDownloader/releases/latest) has:
   install it yourself, or only tar and RAR archives are extracted. Debrid keys are kept by
   the Secret Service (GNOME Keyring, KWallet).
 
-Everything works as on macOS, except the Dock speed meter and the Settings button that
+The optional icon of Settings → Application goes in the notification area (Windows) or the
+system tray (Linux). Everything works as on macOS, except the Dock speed meter and the Settings button that
 makes KDownloader the default app, which macOS alone has. Windows and Linux builds come
 from CI and have been tested less than the Mac one.
 
@@ -274,14 +278,16 @@ The Direct Download engine is independent of Tauri and tested with `cargo test d
 
 ## Known limits
 
-- **Sequential download** is not offered: the app doesn't expose a streaming-order mode.
-  Per-file selection is the closest control.
+- **Sequential download** has no switch, as the engine already fetches in near order: files one
+  after another (by name), and in each file its first and last pieces before the rest, so a video
+  can usually be previewed while it downloads. Per-file selection lets you fetch one file first.
 - **Search plugins** (qBittorrent-style site scrapers) are intentionally not bundled: that's a separate
   subsystem that scrapes torrent indexers, with real legal/ToS considerations. Can be added later against
   a legitimate indexer API if you want it.
-- Network settings (port, µTP, proxy, block list, extra trackers, peer limit, encryption) take effect after
-  a restart. Changing the global download folder applies immediately to newly added torrents;
-  already-added torrents keep their folder.
+- Network settings (port, µTP, proxy, block list, extra trackers, peer limit, encryption) apply when
+  you save them: the torrent session reopens, so torrents pause for a few seconds. Changing the
+  global download folder applies immediately to newly added torrents; already-added torrents keep
+  their folder.
 - The engine is a vendored copy of librqbit with MSE support (rqbit PR #633) and a few patches,
   listed in `src-tauri/vendor/rqbit/KDOWNLOADER-PATCHES.md`.
 
@@ -292,6 +298,8 @@ KDownloader/
 ├── src-tauri/              Rust backend (Tauri app)
 │   ├── src/lib.rs          torrent session + Tauri commands
 │   ├── src/menu.rs         menu bar and shortcuts
+│   ├── src/tray.rs         optional menu bar / notification area icon
+│   ├── src/i18n.rs         language in use, and the menus' French
 │   ├── src/direct/         Direct Download engine, link grabbing, debrid providers, file-transfer services, Click'n'Load
 │   ├── src/platform.rs     opening links and files on macOS, Windows and Linux
 │   ├── src/rss.rs          RSS auto-download
@@ -306,6 +314,7 @@ KDownloader/
 │   └── tauri.conf.json
 └── ui/                     Frontend (vanilla HTML/CSS/JS, no bundler, no npm)
     ├── index.html, styles.css
+    ├── i18n.js             French translation of the window
     ├── table.js            shared list, menu and shortcut code
     ├── main.js             Torrents tab
     ├── direct.js           Direct Download tab
@@ -318,7 +327,6 @@ KDownloader/
 
 - RSS "smart episode" filters and per-feed scheduling
 - Search against a legitimate indexer API (opt-in)
-- Applying network settings without a restart
 
 ---
 

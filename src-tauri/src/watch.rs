@@ -27,9 +27,7 @@ pub async fn watch_loop(shared: Shared) {
         };
         for entry in entries.flatten() {
             let path = entry.path();
-            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("torrent"))
-                != Some(true)
-            {
+            if path.extension().and_then(|e| e.to_str()).map(|e| e.eq_ignore_ascii_case("torrent")) != Some(true) {
                 continue;
             }
             // A file still being copied in would fail to parse and be set aside for

@@ -6,20 +6,16 @@ use reqwest::Url;
 use std::collections::HashSet;
 use std::sync::LazyLock;
 
-static URL_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s"'<>\\^`{|}]+"#).unwrap());
-static HREF_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r#"(?i)(?:href|src)\s*=\s*["']([^"'#]+)["']"#).unwrap());
+static URL_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s"'<>\\^`{|}]+"#).unwrap());
+static HREF_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"(?i)(?:href|src)\s*=\s*["']([^"'#]+)["']"#).unwrap());
 static FILE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)\.(zip|7z|rar|r\d\d|tar|gz|tgz|bz2|xz|iso|dmg|pkg|exe|msi|deb|rpm|apk|pdf|epub|mp3|flac|wav|m4a|mp4|mkv|avi|mov|webm|bin|\d{3})$",
     )
     .unwrap()
 });
-static VOLUME_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)\.(part\d+\.rar|r\d\d|z\d\d|\d{3})$").unwrap());
-static STEM_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(\.tar)?\.[a-z0-9]{1,5}$").unwrap());
+static VOLUME_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\.(part\d+\.rar|r\d\d|z\d\d|\d{3})$").unwrap());
+static STEM_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\.tar)?\.[a-z0-9]{1,5}$").unwrap());
 
 /// Every distinct http(s) URL in free-form text, in order of appearance.
 pub fn extract_urls(text: &str) -> Vec<String> {
@@ -33,8 +29,14 @@ pub fn extract_urls(text: &str) -> Vec<String> {
 
 /// Sites that hide links behind a captcha, so a page can't be read for its files.
 const LINK_PROTECTORS: [&str; 8] = [
-    "keeplinks.org", "keeplinks.co", "keeplinks.eu", "filecrypt.cc", "filecrypt.co",
-    "safelinking.net", "linkvertise.com", "ouo.io",
+    "keeplinks.org",
+    "keeplinks.co",
+    "keeplinks.eu",
+    "filecrypt.cc",
+    "filecrypt.co",
+    "safelinking.net",
+    "linkvertise.com",
+    "ouo.io",
 ];
 
 static AFFILIATE_RE: LazyLock<Regex> =
@@ -51,8 +53,7 @@ pub fn looks_like_file(url: &str) -> bool {
 }
 
 pub fn is_link_protector(url: &str) -> bool {
-    let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase))
-    else {
+    let Some(host) = Url::parse(url).ok().and_then(|u| u.host_str().map(str::to_ascii_lowercase)) else {
         return false;
     };
     LINK_PROTECTORS.iter().any(|d| host == *d || host.ends_with(&format!(".{d}")))
@@ -145,14 +146,15 @@ pub fn extract_file_links(html: &str, base: &str) -> Vec<String> {
 /// Makes a server-supplied name safe to use as a single path component.
 pub fn sanitize(name: &str) -> String {
     let base = name.rsplit(['/', '\\']).next().unwrap_or("");
-    let clean: String = base
-        .chars()
-        .map(|c| if c.is_control() || ":*?\"<>|".contains(c) { '_' } else { c })
-        .collect();
+    let clean: String = base.chars().map(|c| if c.is_control() || ":*?\"<>|".contains(c) { '_' } else { c }).collect();
     // Dots and spaces go together: trimming them in turns let ". . .." become
     // ".." on a second pass.
     let clean = clean.trim_start_matches(|c: char| c == '.' || c.is_whitespace()).trim_end();
-    if clean.is_empty() { "download".to_string() } else { clean.to_string() }
+    if clean.is_empty() {
+        "download".to_string()
+    } else {
+        clean.to_string()
+    }
 }
 
 /// Filename from a Content-Disposition header; RFC 5987 `filename*` wins.
@@ -183,7 +185,11 @@ pub fn name_from_url(url: &str) -> String {
 pub fn package_name(file: &str) -> String {
     let stem = VOLUME_RE.replace(file, "");
     let stem = STEM_RE.replace(&stem, "");
-    if stem.is_empty() { file.to_string() } else { stem.to_string() }
+    if stem.is_empty() {
+        file.to_string()
+    } else {
+        stem.to_string()
+    }
 }
 
 /// Single-file archives that `tar` can unpack. Multi-volume sets are excluded:
@@ -196,10 +202,8 @@ pub fn is_extractable(file: &str) -> bool {
             .any(|ext| lower.ends_with(ext))
 }
 
-static RAR_PART_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(.*)\.part(\d+)\.rar$").unwrap());
-static RAR_OLD_RE: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)^(.*)\.(rar|r\d\d)$").unwrap());
+static RAR_PART_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*)\.part(\d+)\.rar$").unwrap());
+static RAR_OLD_RE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(.*)\.(rar|r\d\d)$").unwrap());
 
 /// The set a RAR file belongs to, and its position in it: volume 1 opens the rest.
 /// `film.part02.rar` is `("film", 2)`; in the older naming, `film.rar` comes before
@@ -219,7 +223,11 @@ pub fn rar_volume(file: &str) -> Option<(String, u32)> {
 /// Folder name an archive unpacks into.
 pub fn archive_stem(file: &str) -> String {
     let stem = STEM_RE.replace(file, "");
-    if stem.is_empty() { file.to_string() } else { stem.to_string() }
+    if stem.is_empty() {
+        file.to_string()
+    } else {
+        stem.to_string()
+    }
 }
 
 #[cfg(test)]
@@ -263,9 +271,15 @@ mod tests {
     #[test]
     fn pixeldrain_shares_point_at_the_file() {
         assert_eq!(file_url("https://pixeldrain.com/u/iSBb9FFs"), "https://pixeldrain.com/api/file/iSBb9FFs?download");
-        assert_eq!(file_url("https://pixeldrain.net/u/abc123?embed"), "https://pixeldrain.com/api/file/abc123?download");
+        assert_eq!(
+            file_url("https://pixeldrain.net/u/abc123?embed"),
+            "https://pixeldrain.com/api/file/abc123?download"
+        );
         assert_eq!(file_url("https://example.org/u/abc"), "https://example.org/u/abc");
-        assert_eq!(pixeldrain_list("https://pixeldrain.com/l/Xy12"), Some("https://pixeldrain.com/api/list/Xy12".into()));
+        assert_eq!(
+            pixeldrain_list("https://pixeldrain.com/l/Xy12"),
+            Some("https://pixeldrain.com/api/list/Xy12".into())
+        );
         assert_eq!(pixeldrain_list("https://pixeldrain.com/u/Xy12"), None);
         assert!(is_file_host("https://pixeldrain.com/u/iSBb9FFs"));
         assert!(!is_file_host("https://pixeldrain.com/"));
@@ -306,10 +320,7 @@ mod tests {
     #[test]
     fn finds_file_links_in_html() {
         let html = r#"<a href="a.zip">a</a><a href="/about">x</a><a href="https://c.io/b.mkv">b</a>"#;
-        assert_eq!(
-            extract_file_links(html, "https://h.io/dir/"),
-            ["https://h.io/dir/a.zip", "https://c.io/b.mkv"]
-        );
+        assert_eq!(extract_file_links(html, "https://h.io/dir/"), ["https://h.io/dir/a.zip", "https://c.io/b.mkv"]);
     }
 
     #[test]
