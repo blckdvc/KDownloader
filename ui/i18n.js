@@ -150,6 +150,7 @@
     "Remove selected": "Supprimer la sélection", "Add options": "Options d'ajout", "e.g. linux": "par ex. linux", "(default folder)": "(dossier par défaut)",
     "Connected seeds (seeds in the swarm, from trackers)": "Sources connectées (sources dans l'essaim, d'après les trackers)",
     "Connected peers (peers in the swarm, from trackers)": "Pairs connectés (pairs dans l'essaim, d'après les trackers)",
+    "Forget completed torrents, which stops seeding them, keeping their files": "Oublier les torrents terminés, ce qui arrête leur partage, en gardant leurs fichiers",
     "Forget errored torrents, keeping their files": "Oublier les torrents en erreur, en gardant leurs fichiers",
     "Change speed limits": "Modifier les limites de vitesse", "Reveal download folder in Finder": "Afficher le dossier de téléchargement dans le Finder",
     "Reveal in Finder": "Afficher dans le Finder",
