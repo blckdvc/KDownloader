@@ -91,6 +91,8 @@ button.danger { background: var(--err); border-color: var(--err); color: #fff; f
   padding: 7px 10px; font-weight: 600; color: var(--muted); border-bottom: 1px solid var(--border);
   cursor: pointer; white-space: nowrap; user-select: none;
 }
+/* text that outgrows a narrowed column is cut with an ellipsis, never drawn over the next one */
+.ttable th, .ttable td { overflow: hidden; text-overflow: ellipsis; }
 .ttable thead th.num { text-align: right; }
 .ttable thead th:hover { color: var(--text); }
 .ttable thead th.sorted::after { content: " ▾"; font-size: 9px; }
@@ -102,10 +104,10 @@ button.danger { background: var(--err); border-color: var(--err); color: #fff; f
 .ttable tbody { user-select: none; -webkit-user-select: none; }
 .ttable tbody tr.selected { background: var(--sel) !important; }
 .col-name { min-width: 240px; }
-td.col-name { max-width: 420px; overflow: hidden; text-overflow: ellipsis; }
+td.col-name { max-width: 420px; }
 
 /* progress cell */
-.pbar { position: relative; width: 120px; height: 14px; background: var(--track); border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
+.pbar { position: relative; width: 120px; max-width: 100%; height: 14px; background: var(--track); border-radius: 4px; overflow: hidden; display: inline-block; vertical-align: middle; }
 .pbar > span { position: absolute; inset: 0 auto 0 0; background: var(--accent); border-radius: 4px; }
 tr.s-seeding .pbar > span, tr.s-completed .pbar > span { background: var(--ok); }
 tr.s-paused .pbar > span { background: var(--warn); }
@@ -113,6 +115,9 @@ tr.s-error .pbar > span { background: var(--err); }
 .pbar em { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-style: normal; font-size: 10px; color: var(--text); mix-blend-mode: normal; }
 
 .st { display: inline-flex; align-items: center; gap: 5px; }
+/* inline in a table cell, so that the cell's ellipsis applies to the status text */
+.ttable .st { display: inline; }
+.ttable .st::before { display: inline-block; margin-right: 5px; vertical-align: 1px; }
 .st::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
 tr.s-downloading .st::before { background: var(--accent); }
 tr.s-seeding .st::before, tr.s-completed .st::before { background: var(--ok); }
@@ -230,8 +235,6 @@ code { background: var(--track); padding: 1px 5px; border-radius: 4px; font-size
 #dd-tb-remove:hover:not(:disabled) { background: color-mix(in srgb, var(--err) 15%, var(--panel-2)); border-color: var(--err); color: var(--err); }
 .dd-grabber { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .dd-grabber .opts { align-items: center; gap: 8px; padding: 7px 14px; }
-.dd-status, .dd-clip { overflow: hidden; text-overflow: ellipsis; }
-.dd-status .st { max-width: 100%; }
 .dd-c-size { width: 80px; } .dd-c-package { width: 26%; } .dd-c-state { width: 330px; }
 .dd-grid { margin-top: 12px; }
 .rm-remember { display: flex; align-items: center; gap: 8px; margin-top: 12px; }

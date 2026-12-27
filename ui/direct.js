@@ -305,12 +305,12 @@ function renderTable() {
       <td class="col-name" title="${esc(item.url)}">${esc(item.name)}</td>
       <td class="num">${sizeText(item.size)}</td>
       <td><span class="pbar"><span style="width:${pct}%"></span><em>${pct.toFixed(1)}%</em></span></td>
-      <td class="dd-status"><span class="st"${problem}>${text}</span></td>
+      <td><span class="st"${problem}>${text}</span></td>
       <td class="num">${active && item.speed ? `${bytes(item.speed)}/s` : extracting && item.extract_speed ? `${bytes(item.extract_speed)}/s` : ""}</td>
       <td class="num">${isFinite(eta) ? duration(eta) : ""}</td>
       <td class="num">${active ? item.segments.length : ""}</td>
       <td>${esc(PROVIDERS[item.provider] || "")}</td>
-      <td class="dd-clip" title="${esc(item.package)}">${esc(item.package)}</td>` };
+      <td title="${esc(item.package)}">${esc(item.package)}</td>` };
   }));
   $("empty").style.display = items.length ? "none" : "flex";
   $("no-match").hidden = !(items.length && !rows.length && search.active());
@@ -570,8 +570,8 @@ function renderGrabbed() {
     tr.dataset.url = p.url;
     tr.className = `${p.online ? "" : "s-error"}${grabSel.has(p.url) ? " selected" : ""}`;
     tr.innerHTML = `<td class="col-name" title="${esc(p.url)}">${esc(p.name)}</td>
-      <td class="num">${sizeText(p.size)}</td><td class="dd-clip">${esc(p.package)}</td>
-      <td class="dd-status"><span class="st" title="${esc(grabbedStatus(p))}">${esc(grabbedStatus(p))}</span></td>`;
+      <td class="num">${sizeText(p.size)}</td><td>${esc(p.package)}</td>
+      <td><span class="st" title="${esc(grabbedStatus(p))}">${esc(grabbedStatus(p))}</span></td>`;
     if (p.page) {
       const open = document.createElement("button");
       open.className = "link dd-open";
