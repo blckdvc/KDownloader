@@ -97,6 +97,8 @@ struct Settings {
     torrent_extract: bool,
     /// Then delete them, which stops the torrent from seeding.
     torrent_delete_archive: bool,
+    /// Add .kdpart to the name of a torrent's files until they're complete.
+    mark_incomplete: bool,
     /// An icon in the menu bar (the notification area on Windows and Linux),
     /// which keeps the app running when its window is closed.
     tray_icon: bool,
@@ -131,6 +133,7 @@ impl Default for Settings {
             encryption: "preferred".into(),
             torrent_extract: false,
             torrent_delete_archive: false,
+            mark_incomplete: false,
             tray_icon: false,
             language: String::new(),
         }
@@ -726,7 +729,7 @@ fn torrent_paths(handle: &librqbit::ManagedTorrent) -> (Vec<PathBuf>, Vec<PathBu
     }
     dirs.sort_by(|a, b| b.components().count().cmp(&a.components().count()).then(a.cmp(b)));
     dirs.dedup();
-    (files.into_iter().filter(|p| p.exists()).collect(), dirs)
+    (handle.files_on_disk(), dirs)
 }
 
 /// Live per-peer list for the selected torrent (Peers tab).
@@ -802,9 +805,14 @@ async fn save_settings(
     if !settings.download_dir.is_empty() {
         std::fs::create_dir_all(&settings.download_dir).map_err(e2s)?;
     }
-    let (network_changed, language_changed, tray) = {
+    let (network_changed, language_changed, marking_changed, tray) = {
         let mut s = state.settings.lock().map_err(|_| "lock".to_string())?;
-        let changed = (s.network() != settings.network(), s.language != settings.language, settings.tray_icon);
+        let changed = (
+            s.network() != settings.network(),
+            s.language != settings.language,
+            s.mark_incomplete != settings.mark_incomplete,
+            settings.tray_icon,
+        );
         *s = settings.clone();
         changed
     };
@@ -824,6 +832,13 @@ async fn save_settings(
         }
         tray::apply(&handle, tray);
     });
+    if marking_changed {
+        // Renames files, which a slow disk can hold up.
+        let session = state.session();
+        tokio::task::spawn_blocking(move || session.set_mark_incomplete_files(settings.mark_incomplete))
+            .await
+            .map_err(e2s)?;
+    }
     if network_changed {
         return state.reload_network().await.map_err(|e| format!("{e:#}"));
     }
@@ -1077,6 +1092,7 @@ async fn open_session(
             }),
             trackers: extra_trackers.clone(),
             peer_limit: Some(settings.peer_limit as usize).filter(|&n| n > 0),
+            mark_incomplete_files: settings.mark_incomplete,
             ..Default::default()
         };
         if with_extras {
@@ -1645,6 +1661,98 @@ mod missing_file_tests {
         assert!(!handle.is_paused());
         session.stop().await;
         seeder.unwrap().stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_downloading_file_is_marked_until_its_last_piece() {
+        let (dir, session, seeder, id) = complete("downloading", true).await;
+        let seeder = seeder.unwrap();
+        session.set_mark_incomplete_files(true);
+        let torrent = session.get(id).unwrap().with_metadata(|m| m.torrent_bytes.clone()).unwrap();
+        session.delete(id, true).await.unwrap();
+        let (file, marked) = (dir.join("mine/data.bin"), dir.join("mine/data.bin.kdpart"));
+        assert!(!file.exists() && !marked.exists());
+
+        // Slow enough to be caught halfway.
+        let slow = librqbit::limits::LimitsConfig {
+            download_bps: std::num::NonZeroU32::new(4 * PIECE as u32),
+            ..Default::default()
+        };
+        let add = AddTorrentOptions {
+            output_folder: Some(dir.join("mine").to_string_lossy().into_owned()),
+            overwrite: true,
+            initial_peers: Some(vec![seeder.listen_addr().unwrap()]),
+            ratelimits: slow,
+            ..Default::default()
+        };
+        session.add_torrent(AddTorrent::from_bytes(torrent), Some(add)).await.unwrap();
+        let handle = session.get(id).unwrap();
+        for _ in 0..200 {
+            if handle.live().is_some() && handle.stats().progress_bytes > 0 {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        assert!(handle.stats().progress_bytes > 0 && !handle.stats().finished);
+        assert!(marked.exists() && !file.exists(), "a file being downloaded isn't marked");
+        assert_eq!(handle.files_on_disk(), std::slice::from_ref(&marked));
+
+        handle.shared().ratelimits.set_download_bps(None);
+        assert!(repaired(&session, id, &file).await, "the complete file didn't get its name");
+        assert!(!marked.exists());
+        session.stop().await;
+        seeder.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn marked_files_are_found_by_rechecks_restarts_and_the_setting() {
+        let (dir, session, _, id) = complete("marked", false).await;
+        let mine = dir.join("mine");
+        let (file, marked) = (mine.join("data.bin"), mine.join("data.bin.kdpart"));
+        let is_live = |s: &ManagedTorrentState| matches!(s, ManagedTorrentState::Live(_));
+        let left = (LEN - 2 * PIECE) as u64;
+        session.set_mark_incomplete_files(true);
+        assert!(file.exists() && !marked.exists(), "a complete file was marked");
+
+        // Damaged: marked once checked, and found again by the next check.
+        damage(&file);
+        for _ in 0..2 {
+            let handle = session.get(id).unwrap();
+            session.recheck(&handle).await.unwrap();
+            assert!(wait_for(&session, id, is_live).await);
+            assert_eq!(handle.stats().progress_bytes, left);
+            assert!(marked.exists() && !file.exists());
+        }
+        // Not taken for a deleted file.
+        assert_eq!(session.get(id).unwrap().missing_file(), None);
+
+        // The setting renames open files, both ways, running or paused.
+        session.set_mark_incomplete_files(false);
+        assert!(file.exists() && !marked.exists());
+        session.pause(&session.get(id).unwrap()).await.unwrap();
+        session.set_mark_incomplete_files(true);
+        assert!(marked.exists() && !file.exists());
+        session.unpause(&session.get(id).unwrap()).await.unwrap();
+        session.stop().await;
+        drop(session);
+
+        // A restart with the setting off still finds the marked file, and renames it.
+        let session = self::session(&mine).await;
+        assert!(wait_for(&session, id, is_live).await);
+        assert_eq!(session.get(id).unwrap().stats().progress_bytes, left);
+        assert!(file.exists() && !marked.exists());
+
+        // Deleted while marked: an error at the next start, with nothing left behind.
+        session.set_mark_incomplete_files(true);
+        session.stop().await;
+        drop(session);
+        std::fs::remove_file(&marked).unwrap();
+        let session = self::session(&mine).await;
+        assert!(wait_for(&session, id, |s| matches!(s, ManagedTorrentState::Error(_))).await);
+        assert!(!file.exists() && !marked.exists());
+        session.stop().await;
         let _ = std::fs::remove_dir_all(dir);
     }
 

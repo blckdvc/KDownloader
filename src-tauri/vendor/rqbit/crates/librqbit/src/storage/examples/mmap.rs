@@ -90,6 +90,10 @@ impl TorrentStorage for MmapFilesystemStorage {
         self.fs.ensure_file_length(file_id, len)
     }
 
+    fn set_file_finished(&self, file_id: usize, finished: bool) -> anyhow::Result<()> {
+        self.fs.set_file_finished(file_id, finished)
+    }
+
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         Ok(Box::new(Self {
             opened_mmaps: self

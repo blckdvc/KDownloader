@@ -6,7 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
     time::Duration,
 };
@@ -154,6 +154,7 @@ pub struct Session {
     _disable_upload: bool,
     pub ipv4_only: bool,
     pub peer_limit: Option<usize>,
+    pub(crate) mark_incomplete_files: Arc<AtomicBool>,
     client_name_and_version: String,
     mse_mode: MseMode,
 }
@@ -472,6 +473,10 @@ pub struct SessionOptions {
     /// Default peer limit per torrent.
     pub peer_limit: Option<usize>,
 
+    /// KDownloader: add `INCOMPLETE_SUFFIX` to the name of files that miss pieces.
+    /// See `Session::set_mark_incomplete_files`.
+    pub mark_incomplete_files: bool,
+
     #[cfg(feature = "disable-upload")]
     pub disable_upload: bool,
 
@@ -511,6 +516,7 @@ impl Default for SessionOptions {
             allowlist_url: None,
             trackers: HashSet::new(),
             peer_limit: None,
+            mark_incomplete_files: false,
             #[cfg(feature = "disable-upload")]
             disable_upload: false,
             disable_local_service_discovery: false,
@@ -820,6 +826,7 @@ impl Session {
                 trackers: opts.trackers,
                 disable_trackers: opts.disable_trackers,
                 peer_limit: opts.peer_limit,
+                mark_incomplete_files: Arc::new(AtomicBool::new(opts.mark_incomplete_files)),
                 client_name_and_version,
                 mse_mode: opts.mse_mode,
 
@@ -1691,6 +1698,17 @@ impl Session {
         handle.recheck(peer_rx)?;
         self.try_update_persistence_metadata(handle).await;
         Ok(())
+    }
+
+    /// KDownloader: turns `SessionOptions::mark_incomplete_files` on or off, and renames
+    /// the files of the current torrents to match. A torrent being checked follows once
+    /// that's done, and one in error when it starts again. Blocks on the disk.
+    pub fn set_mark_incomplete_files(&self, on: bool) {
+        self.mark_incomplete_files.store(on, Ordering::Relaxed);
+        let handles: Vec<_> = self.db.read().torrents.values().cloned().collect();
+        for handle in handles {
+            handle.update_file_names();
+        }
     }
 
     pub async fn update_only_files(

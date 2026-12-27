@@ -2,7 +2,7 @@ use std::{
     fs::File,
     io::IoSlice,
     ops::{Deref, DerefMut},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use anyhow::Context;
@@ -108,7 +108,6 @@ impl OurFileExt for File {
 
 #[derive(Default, Debug)]
 struct OpenedFileLocked {
-    #[allow(unused)]
     path: PathBuf,
     fd: Option<File>,
     #[cfg(windows)]
@@ -175,6 +174,22 @@ impl OpenedFile {
         RwLockReadGuard::try_map(self.file.read(), |f| f.as_ref())
             .ok()
             .ok_or(Error::FsFileIsNone)
+    }
+
+    /// Renames the file while it stays open. Never replaces a file that has data.
+    pub fn rename_to(&self, path: &Path) -> anyhow::Result<()> {
+        let mut g = self.file.write();
+        // Nothing is open for a padding file, or once the file was taken.
+        if g.fd.is_none() || g.path == path {
+            return Ok(());
+        }
+        if std::fs::metadata(path).is_ok_and(|m| m.len() > 0) {
+            anyhow::bail!("not renaming {:?}: {path:?} already exists", g.path);
+        }
+        std::fs::rename(&g.path, path)
+            .with_context(|| format!("error renaming {:?} to {path:?}", g.path))?;
+        g.path = path.to_path_buf();
+        Ok(())
     }
 
     #[allow(dead_code)]

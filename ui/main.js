@@ -653,6 +653,7 @@ async function openSettings(tab = "torrent") {
   $("s-proxy").value = s.proxy_url || ""; $("s-blocklist").value = s.blocklist_url || ""; $("s-peers").value = s.peer_limit || ""; $("s-trackers").value = s.extra_trackers || ""; $("s-encryption").value = s.encryption || "preferred";
   $("s-tray").checked = !!s.tray_icon; $("s-lang").value = s.language || "";
   $("s-extract").checked = !!s.torrent_extract; $("s-delete").checked = !!s.torrent_delete_archive; syncArchiveOptions();
+  $("s-incomplete").checked = !!s.mark_incomplete;
   const fe = $("feeds"); fe.innerHTML = ""; (s.feeds || []).forEach((f) => fe.appendChild(feedRow(f)));
   showSettingsTab(tab);
   $("modal").hidden = false;
@@ -674,7 +675,7 @@ async function saveSettings() {
     listen_port: Math.min(65535, Math.max(1, num("s-port") || 51413)), upnp_enabled: $("s-upnp").checked, utp_enabled: $("s-utp").checked, bind_device: val("s-bind"),
     proxy_url: val("s-proxy"), blocklist_url: val("s-blocklist"), peer_limit: num("s-peers"), extra_trackers: $("s-trackers").value.trim(), encryption: $("s-encryption").value,
     torrent_extract: $("s-extract").checked, torrent_delete_archive: $("s-extract").checked && $("s-delete").checked,
-    tray_icon: $("s-tray").checked, language: $("s-lang").value,
+    mark_incomplete: $("s-incomplete").checked, tray_icon: $("s-tray").checked, language: $("s-lang").value,
   };
   const networkKeys = ["listen_port", "upnp_enabled", "utp_enabled", "bind_device", "proxy_url", "blocklist_url", "peer_limit", "extra_trackers", "encryption"];
   const networkChanged = settingsCache && networkKeys.some((k) => settings[k] !== settingsCache[k]);

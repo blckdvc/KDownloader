@@ -115,6 +115,10 @@ impl<U: TorrentStorage> TorrentStorage for WriteThroughCacheStorage<U> {
         self.underlying.ensure_file_length(file_id, length)
     }
 
+    fn set_file_finished(&self, file_id: usize, finished: bool) -> anyhow::Result<()> {
+        self.underlying.set_file_finished(file_id, finished)
+    }
+
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         let replacement_cache = LruCache::new(NonZeroUsize::new(1).context("unreachable")?);
         let lru = std::mem::replace(&mut *self.lru.write(), replacement_cache);
