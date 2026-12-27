@@ -1725,6 +1725,8 @@ mod missing_file_tests {
             assert_eq!(handle.stats().progress_bytes, left);
             assert!(marked.exists() && !file.exists());
         }
+        // Not taken for a deleted file.
+        assert_eq!(session.get(id).unwrap().missing_file(), None);
 
         // The setting renames open files, both ways, running or paused.
         session.set_mark_incomplete_files(false);
