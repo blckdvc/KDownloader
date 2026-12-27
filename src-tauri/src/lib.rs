@@ -564,6 +564,7 @@ async fn list_torrents(state: State<'_, Shared>) -> Result<Vec<Value>, String> {
                 "info_hash": hash,
                 "output_folder": folder,
                 "paused": handle.is_paused(),
+                "checking": handle.is_checking(),
                 "category": m.category,
                 "tags": m.tags,
                 "stats": stats_json,
@@ -672,6 +673,15 @@ async fn reannounce(state: State<'_, Shared>, id: u64) -> Result<(), String> {
     }
     session.pause(&handle).await.map_err(e2s)?;
     session.unpause(&handle).await.map_err(e2s)
+}
+
+/// Checks a torrent's files against its hashes again, then downloads the pieces
+/// that are missing or damaged.
+#[tauri::command]
+async fn recheck_torrent(state: State<'_, Shared>, id: u64) -> Result<(), String> {
+    let session = state.session().clone();
+    let handle = session.get((id as usize).into()).ok_or_else(|| "torrent not found".to_string())?;
+    session.recheck(&handle).await.map_err(e2s)
 }
 
 #[tauri::command]
@@ -1275,6 +1285,7 @@ pub fn run() {
             pause_torrent,
             resume_torrent,
             reannounce,
+            recheck_torrent,
             remove_torrent,
             get_settings,
             save_settings,
@@ -1446,6 +1457,137 @@ mod missing_file_tests {
     async fn an_intact_file_starts_normally() {
         let (dir, session, id) = restarted("intact", false).await;
         assert!(wait_for(&session, id, |s| matches!(s, ManagedTorrentState::Live(_))).await);
+        session.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    const PIECE: usize = 16 * 1024;
+    const LEN: usize = 64 * PIECE;
+
+    fn content() -> Vec<u8> {
+        (0..LEN).map(|i| (i / PIECE * 31 + i % 251) as u8).collect()
+    }
+
+    /// A torrent complete in `dir/mine`, and whose data a second session shares
+    /// from `dir/theirs` when `seeded`.
+    async fn complete(name: &str, seeded: bool) -> (PathBuf, Arc<Session>, Option<Arc<Session>>, TorrentIdOrHash) {
+        let dir = std::env::temp_dir().join(format!("kdownloader-recheck-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        for side in ["mine", "theirs"] {
+            std::fs::create_dir_all(dir.join(side)).unwrap();
+            std::fs::write(dir.join(side).join("data.bin"), content()).unwrap();
+        }
+        let options = CreateTorrentOptions { piece_length: Some(PIECE as u32), ..Default::default() };
+        let torrent = create_torrent(&dir.join("mine/data.bin"), options, &BlockingSpawner::new(1)).await.unwrap();
+        let id = TorrentIdOrHash::Hash(torrent.info_hash());
+        let add = |side: &str, initial_peers| AddTorrentOptions {
+            output_folder: Some(dir.join(side).to_string_lossy().into_owned()),
+            overwrite: true,
+            initial_peers,
+            ..Default::default()
+        };
+
+        let seeder = if seeded {
+            let options = SessionOptions {
+                dht: None,
+                persistence: None,
+                listen: Some(librqbit::ListenerOptions {
+                    mode: librqbit::ListenerMode::TcpOnly,
+                    listen_addr: (std::net::Ipv4Addr::LOCALHOST, 0).into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            };
+            let seeder = Session::new_with_opts(dir.join("theirs"), options).await.unwrap();
+            let torrent = AddTorrent::from_bytes(torrent.as_bytes().unwrap());
+            seeder.add_torrent(torrent, Some(add("theirs", None))).await.unwrap();
+            assert!(wait_for(&seeder, id, |s| matches!(s, ManagedTorrentState::Live(_))).await);
+            Some(seeder)
+        } else {
+            None
+        };
+        let peers = seeder.as_ref().map(|s| vec![s.listen_addr().unwrap()]);
+        let mine = session(&dir.join("mine")).await;
+        mine.add_torrent(AddTorrent::from_bytes(torrent.as_bytes().unwrap()), Some(add("mine", peers))).await.unwrap();
+        assert!(wait_for(&mine, id, |s| matches!(s, ManagedTorrentState::Live(_))).await);
+        assert!(mine.get(id).unwrap().stats().finished);
+        (dir, mine, seeder, id)
+    }
+
+    /// Overwrites two pieces, as a failing disk would: the length stays the same.
+    fn damage(file: &Path) {
+        let mut data = content();
+        data[5 * PIECE + 3] ^= 0xff;
+        data[40 * PIECE] ^= 0xff;
+        std::fs::write(file, data).unwrap();
+    }
+
+    async fn repaired(session: &Session, id: TorrentIdOrHash, file: &Path) -> bool {
+        for _ in 0..300 {
+            if session.get(id).unwrap().stats().finished && std::fs::read(file).is_ok_and(|d| d == content()) {
+                return true;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        false
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recheck_downloads_damaged_pieces_again() {
+        let (dir, session, seeder, id) = complete("damaged", true).await;
+        let file = dir.join("mine/data.bin");
+        damage(&file);
+        let handle = session.get(id).unwrap();
+        session.recheck(&handle).await.unwrap();
+        assert!(repaired(&session, id, &file).await, "the damaged pieces weren't replaced");
+        assert!(!handle.is_paused());
+        // Only those two pieces: the rest was kept.
+        let fetched = handle.live().unwrap().stats_snapshot().fetched_bytes;
+        assert_eq!(fetched, 2 * PIECE as u64);
+        session.stop().await;
+        seeder.unwrap().stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recheck_downloads_a_deleted_file_again_even_when_paused() {
+        let (dir, session, seeder, id) = complete("deleted", true).await;
+        let file = dir.join("mine/data.bin");
+        let handle = session.get(id).unwrap();
+        session.pause(&handle).await.unwrap();
+        std::fs::remove_file(&file).unwrap();
+        session.recheck(&handle).await.unwrap();
+        assert!(repaired(&session, id, &file).await, "the deleted file wasn't downloaded");
+        assert!(!handle.is_paused());
+        session.stop().await;
+        seeder.unwrap().stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_recheck_leaves_a_paused_torrent_paused_unless_it_lost_data() {
+        let (dir, session, _, id) = complete("paused", false).await;
+        let handle = session.get(id).unwrap();
+        let is_paused = |s: &ManagedTorrentState| matches!(s, ManagedTorrentState::Paused(_));
+        let is_live = |s: &ManagedTorrentState| matches!(s, ManagedTorrentState::Live(_));
+
+        // Complete and intact: stays paused.
+        session.pause(&handle).await.unwrap();
+        session.recheck(&handle).await.unwrap();
+        assert!(wait_for(&session, id, is_paused).await);
+        assert!(handle.is_paused() && handle.stats().finished);
+
+        // Damaged since: starts, to download what's missing.
+        damage(&dir.join("mine/data.bin"));
+        session.recheck(&handle).await.unwrap();
+        assert!(wait_for(&session, id, is_live).await);
+        assert_eq!(handle.stats().progress_bytes, (LEN - 2 * PIECE) as u64);
+
+        // Paused by the user while incomplete: stays paused.
+        session.pause(&handle).await.unwrap();
+        session.recheck(&handle).await.unwrap();
+        assert!(wait_for(&session, id, is_paused).await);
+        assert!(handle.is_paused() && !handle.stats().finished);
         session.stop().await;
         let _ = std::fs::remove_dir_all(dir);
     }

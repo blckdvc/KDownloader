@@ -81,6 +81,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             Some(("reveal", "Show in Finder", Some("CmdOrCtrl+R"))),
             Some(("limits", "Speed Limits…", Some("Shift+CmdOrCtrl+L"))),
             Some(("reannounce", "Force Re-announce", None)),
+            Some(("recheck", "Force Re-check", None)),
             Some(("move-top", "Move to Top of Queue", Some("Alt+CmdOrCtrl+Up"))),
             Some(("move-bottom", "Move to Bottom of Queue", Some("Alt+CmdOrCtrl+Down"))),
             None,

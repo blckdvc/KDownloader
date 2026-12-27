@@ -34,6 +34,9 @@ pub struct TorrentStateInitializing {
     pause_requested: AtomicBool,
     check_running: AtomicBool,
     previously_errored: bool,
+    /// KDownloader: start the torrent once checked if data turns out to be missing,
+    /// even though it was paused. Set when a complete torrent is rechecked.
+    pub(crate) resume_if_incomplete: bool,
 }
 
 impl TorrentStateInitializing {
@@ -53,6 +56,7 @@ impl TorrentStateInitializing {
             pause_requested: AtomicBool::new(false),
             check_running: AtomicBool::new(false),
             previously_errored,
+            resume_if_incomplete: false,
         }
     }
 
@@ -77,6 +81,11 @@ impl TorrentStateInitializing {
         self.check_running
             .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
             .is_ok()
+    }
+
+    /// Whether a check is running, or queued behind other torrents' checks.
+    pub(crate) fn is_checking(&self) -> bool {
+        self.check_running.load(Ordering::Acquire)
     }
 
     pub(crate) fn finish_check(&self) {
@@ -232,6 +241,8 @@ impl TorrentStateInitializing {
 
     pub async fn check(&self) -> anyhow::Result<TorrentStatePaused> {
         let id: TorrentIdOrHash = self.shared.info_hash.into();
+        // A check that was paused starts over.
+        self.checked_bytes.store(0, Ordering::Relaxed);
         let bitv_factory = self
             .shared
             .session

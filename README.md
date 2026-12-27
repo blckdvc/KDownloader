@@ -37,6 +37,7 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - Add torrents by **magnet link**, **http(s) `.torrent` URL** or **local `.torrent` file** (⌘O),
   or open them from anywhere: KDownloader can be the default handler for both
 - Start / pause / resume / force re-announce; remove, optionally moving the files to the Trash
+- **Force re-check**: verifies a torrent's files on disk again, and downloads what's missing or damaged
 - Live progress, speeds, ETA, ratio, seeds and peers (with the tracker's swarm counts)
 - **Details panel**: general info, trackers, connected peers, and per-file content
 - **Per-file selection**: choose which files to download, at add time or later

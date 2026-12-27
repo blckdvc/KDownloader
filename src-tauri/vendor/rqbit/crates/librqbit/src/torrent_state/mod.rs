@@ -60,6 +60,7 @@ pub use self::streaming::FileStream;
 // - initializing -> paused
 // - paused -> live
 // - live -> paused
+// - paused, live -> initializing (KDownloader: recheck)
 //
 // - initializing -> error
 // - live -> error
@@ -382,7 +383,7 @@ impl ManagedTorrent {
                             let check_result = init.check().await;
                             init.finish_check();
 
-                            match check_result {
+                            let paused_changed = match check_result {
                                 Ok(paused) => {
                                     let mut g = t.locked.write();
                                     if let ManagedTorrentState::Initializing(_) = &g.state {
@@ -393,9 +394,30 @@ impl ManagedTorrent {
                                         return Ok(());
                                     }
 
+                                    // The torrent may have been paused or resumed during the check.
+                                    let start_paused = if init.resume_if_incomplete
+                                        && !paused.hns().finished()
+                                    {
+                                        false
+                                    } else if peer_rx.is_some() {
+                                        g.paused
+                                    } else {
+                                        start_paused || g.paused
+                                    };
+                                    let paused_changed = g.paused != start_paused;
+                                    g.paused = start_paused;
+
                                     g.state = ManagedTorrentState::Paused(paused);
                                     t.state_change_notify.notify_waiters();
-                                    _start(&t, peer_rx, start_paused, session, Some(g), token)
+                                    _start(
+                                        &t,
+                                        peer_rx,
+                                        start_paused,
+                                        session.clone(),
+                                        Some(g),
+                                        token,
+                                    )?;
+                                    paused_changed
                                 }
                                 Err(err) => {
                                     if init.is_pause_requested() {
@@ -407,9 +429,13 @@ impl ManagedTorrent {
                                     let result = anyhow::anyhow!("{:?}", err);
                                     t.locked.write().state = ManagedTorrentState::Error(err);
                                     t.state_change_notify.notify_waiters();
-                                    Err(result)
+                                    return Err(result);
                                 }
+                            };
+                            if paused_changed {
+                                session.try_update_persistence_metadata(&t).await;
                             }
+                            Ok(())
                         },
                     );
                     Ok(())
@@ -467,6 +493,56 @@ impl ManagedTorrent {
             session,
             Some(g),
             cancellation_token,
+        )
+    }
+
+    /// KDownloader: hashes everything on disk again, ignoring what's known to be
+    /// there, so that missing or damaged pieces are downloaded again. A running
+    /// torrent carries on afterwards. A paused one stays paused, unless it was
+    /// complete and no longer is. One in error starts, as when resumed.
+    pub(crate) fn recheck(self: &Arc<Self>, peer_rx: Option<PeerStream>) -> anyhow::Result<()> {
+        let mut g = self.locked.write();
+        let (start_paused, resume_if_incomplete) = match &g.state {
+            ManagedTorrentState::Initializing(init) if init.is_checking() => return Ok(()),
+            ManagedTorrentState::Paused(p) => (true, p.hns().finished()),
+            ManagedTorrentState::Initializing(_)
+            | ManagedTorrentState::Live(_)
+            | ManagedTorrentState::Error(_) => (false, false),
+            ManagedTorrentState::None => bail!("bug: torrent is in empty state"),
+        };
+
+        // Opened anew: a file deleted meanwhile would still be readable through
+        // the handles we have. Done first, so that a failure changes nothing.
+        let metadata = self
+            .metadata
+            .load_full()
+            .context("torrent is not resolved")?;
+        let files = self
+            .shared
+            .storage_factory
+            .create_and_init(self.shared(), &metadata)?;
+        if let ManagedTorrentState::Live(live) = &g.state {
+            live.pause()?;
+        }
+        let mut initializing = TorrentStateInitializing::new(
+            self.shared.clone(),
+            metadata,
+            g.only_files.clone(),
+            files,
+            true,
+        );
+        initializing.resume_if_incomplete = resume_if_incomplete;
+        g.state = ManagedTorrentState::Initializing(Arc::new(initializing));
+        self.state_change_notify.notify_waiters();
+        drop(g);
+
+        self.start(peer_rx, start_paused)
+    }
+
+    /// KDownloader: whether the data on disk is being checked, or waits to be.
+    pub fn is_checking(&self) -> bool {
+        self.with_state(
+            |s| matches!(s, ManagedTorrentState::Initializing(init) if init.is_checking()),
         )
     }
 

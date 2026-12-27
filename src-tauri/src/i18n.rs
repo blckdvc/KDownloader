@@ -58,6 +58,7 @@ const FR: &[(&str, &str)] = &[
     ("Show in Folder", "Afficher dans le dossier"),
     ("Speed Limits…", "Limites de vitesse…"),
     ("Force Re-announce", "Forcer la réannonce"),
+    ("Force Re-check", "Forcer la revérification"),
     ("Move to Top of Queue", "Placer en tête de file"),
     ("Move to Bottom of Queue", "Placer en fin de file"),
     ("Remove…", "Supprimer…"),
