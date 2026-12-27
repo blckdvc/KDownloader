@@ -41,7 +41,7 @@
     "All": "Tous", "Initializing": "Initialisation", "Downloading": "Téléchargement", "Seeding": "Partage",
     "Completed": "Terminé", "Paused": "En pause", "Errored": "En erreur", "Stalled": "Bloqué", "Checking": "Vérification", "Idle": "Inactif",
     "Active": "Actifs", "Inactive": "Inactifs", "Uncategorized": "Sans catégorie", "no tags": "aucune étiquette",
-    "Missing files": "Introuvable",
+    "Missing files": "Introuvable", "Missing": "Manquant",
     "Queued": "En attente", "Waiting to retry": "Nouvel essai bientôt", "Extracting…": "Extraction…",
     "Not checked yet": "Pas encore vérifié", "Already in queue": "Déjà dans la file", "Offline": "Hors ligne",
     "Online": "En ligne", "Online (no resume)": "En ligne (sans reprise)", "Solve captcha": "Résoudre le captcha",
