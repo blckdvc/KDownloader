@@ -122,6 +122,12 @@ impl TorrentStorage for FilesystemStorage {
         }
     }
 
+    fn is_file_missing(&self, file_id: usize) -> bool {
+        self.opened_files
+            .get(file_id)
+            .is_some_and(|f| f.is_missing())
+    }
+
     fn init(
         &mut self,
         shared: &ManagedTorrentShared,

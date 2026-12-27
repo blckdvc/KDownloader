@@ -165,6 +165,12 @@ pub trait TorrentStorage: Send + Sync {
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()>;
 
+    /// KDownloader: whether a file we have open is no longer where it was, as when the
+    /// user deleted it. If that can't happen, just return false.
+    fn is_file_missing(&self, _file_id: usize) -> bool {
+        false
+    }
+
     /// E.g. for filesystem backend ensure that the file has a certain length, and grow/shrink as needed.
     fn ensure_file_length(&self, file_id: usize, length: u64) -> anyhow::Result<()>;
 
@@ -202,6 +208,10 @@ impl<U: TorrentStorage + ?Sized> TorrentStorage for Box<U> {
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
         (**self).remove_directory_if_empty(path)
+    }
+
+    fn is_file_missing(&self, file_id: usize) -> bool {
+        (**self).is_file_missing(file_id)
     }
 
     fn init(

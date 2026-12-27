@@ -159,6 +159,18 @@ impl OpenedFile {
         })
     }
 
+    /// Whether nothing is left at the path of a file we have open. It stays readable
+    /// after being deleted or moved to the Trash, so reading it doesn't tell. Any other
+    /// failure to look, such as a denied permission, doesn't count.
+    pub fn is_missing(&self) -> bool {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        let g = self.file.read();
+        // Nothing is open for a padding file, or once the file was taken.
+        g.fd.is_some()
+            && std::fs::metadata(&g.path)
+                .is_err_and(|e| matches!(e.kind(), NotFound | NotADirectory))
+    }
+
     pub fn lock_read(&self) -> crate::Result<impl Deref<Target = File>> {
         RwLockReadGuard::try_map(self.file.read(), |f| f.as_ref())
             .ok()

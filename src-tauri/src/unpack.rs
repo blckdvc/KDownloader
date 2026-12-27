@@ -73,7 +73,7 @@ async fn unpack(shared: Shared, handle: Arc<librqbit::ManagedTorrent>, delete: b
         return;
     }
     let name = handle.name().unwrap_or_default();
-    let mut deleted = false;
+    let (mut paused, mut deleted) = (false, false);
     for archive in found {
         let dir = archive.lead.parent().unwrap_or(&root).to_path_buf();
         let target = unique_path(&dir, &archive.stem);
@@ -88,15 +88,23 @@ async fn unpack(shared: Shared, handle: Arc<librqbit::ManagedTorrent>, delete: b
             continue;
         }
         if delete {
+            // Paused first: a running torrent whose files go is put in error.
+            if !paused {
+                tracing::info!("pausing torrent {name}: it can't seed the archives about to be deleted");
+                match shared.session().pause(&handle).await {
+                    Ok(()) => paused = true,
+                    Err(e) => tracing::warn!("pausing torrent {name}: {e}"),
+                }
+            }
             for volume in &archive.volumes {
                 deleted |= tokio::fs::remove_file(volume).await.is_ok();
             }
         }
     }
-    if deleted {
-        tracing::info!("archives of torrent {name} deleted: pausing it, as it can't seed them");
-        if let Err(e) = shared.session().pause(&handle).await {
-            tracing::warn!("pausing torrent {name}: {e}");
+    if paused && !deleted {
+        tracing::warn!("no archive of torrent {name} could be deleted: resuming it");
+        if let Err(e) = shared.session().unpause(&handle).await {
+            tracing::warn!("resuming torrent {name}: {e}");
         }
     }
 }

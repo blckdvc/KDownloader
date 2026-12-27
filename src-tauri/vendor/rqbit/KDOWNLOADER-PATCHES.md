@@ -11,6 +11,7 @@ KDownloader's patches, to reapply on any update:
 
 - `tracker_comms`: log spans show the tracker host only, as private trackers keep a passkey in the URL.
 - `librqbit`: on start, a wanted file with downloaded pieces that has vanished puts the torrent in error instead of redownloading it. The empty files and folders the storage has just recreated for it are removed, the torrent's own folder included.
+- `librqbit`: `ManagedTorrent::stop_if_file_missing` does the same for a running torrent, whose deleted files would stay readable through their open handles (`TorrentStorage::is_file_missing`).
 - `dht`: a failed UDP receive is logged and retried instead of ending the DHT for the whole session.
 - `librqbit`: `ManagedTorrent::stats_brief` is `stats` without the per-file progress.
 - `librqbit`: `ManagedTorrentShared::ratelimits` holds each torrent's limits, shared with its live state, so they can change while it runs and survive pause/resume.

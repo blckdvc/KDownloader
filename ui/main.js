@@ -87,7 +87,9 @@ function computeMetrics(t) {
   if ((kind === "downloading" || kind === "idle") && !t.paused && !st.finished && pct < 100 && peers === 0 && dl === 0) {
     kind = "stalled";
   }
-  return { st, live, snap, ps, total, done, up, dl, ul, pct, peers, swarm, seeds, leechers, ratio, etaSec, kind };
+  // Files deleted or moved since: resuming downloads them again, or finds them if put back.
+  const label = /^file missing from disk/.test(st.error || "") ? "Missing files" : LABEL[kind] || kind;
+  return { st, live, snap, ps, label, total, done, up, dl, ul, pct, peers, swarm, seeds, leechers, ratio, etaSec, kind };
 }
 
 // ---- add / options -------------------------------------------------------
@@ -206,7 +208,7 @@ function renderTable() {
       <td class="col-name" title="${esc(t.name)}">${esc(t.name)}${cat}</td>
       <td class="num">${bytes(m.total)}</td>
       <td><span class="pbar"><span style="width:${m.pct}%"></span><em>${m.pct.toFixed(1)}%</em></span></td>
-      <td><span class="st"${m.st.error ? ` title="${esc(m.st.error)}"` : ""}>${LABEL[m.kind] || m.kind}</span></td>
+      <td><span class="st"${m.st.error ? ` title="${esc(m.st.error)}"` : ""}>${m.label}</span></td>
       <td class="num">${swarmCell(m.seeds, t.tracker_seeds)}</td>
       <td class="num">${swarmCell(m.leechers, t.tracker_peers)}</td>
       <td class="num">${dl}</td>
@@ -524,7 +526,7 @@ function renderGeneral() {
   const pieces = m.snap ? m.snap.downloaded_and_checked_pieces : 0;
   patchList($("detail-body"), `<dl class="kv">
     <dt>Name</dt><dd>${esc(t.name)}</dd>
-    <dt>Status</dt><dd>${LABEL[m.kind] || m.kind}</dd>
+    <dt>Status</dt><dd>${m.label}</dd>
     ${m.st.error ? `<dt>Error</dt><dd class="err-text">${esc(m.st.error)}</dd>` : ""}
     <dt>Size</dt><dd>${bytes(m.done)} / ${bytes(m.total)} (${m.pct.toFixed(1)}%)</dd>
     <dt>Download / Upload</dt><dd>↓ ${m.dl > 0 ? bytes(m.dl) + "/s" : "—"} · ↑ ${m.ul > 0 ? bytes(m.ul) + "/s" : "—"}</dd>
