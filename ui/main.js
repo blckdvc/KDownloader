@@ -218,6 +218,7 @@ function renderTable() {
   $("no-match").hidden = !(torrents.length && !rows.length && search.active());
   const n = rows.length;
   setText($("count"), `${n} torrent${n === 1 ? "" : "s"}${torrents.length !== n ? ` / ${torrents.length}` : ""}`);
+  $("clear-completed").disabled = !completedIds().length;
   $("clear-errored").disabled = !erroredIds().length;
 
   // sort indicators
@@ -288,6 +289,9 @@ async function removeNow(ids, del) {
 }
 $("tb-remove").addEventListener("click", () => openRemoveModal());
 // Like "Clear completed" in Direct Download: the torrents go, their files stay.
+// Every finished torrent counts, whether it's seeding or paused.
+const completedIds = () => torrents.filter((t) => t.stats?.finished && !t.stats.error).map((t) => t.id);
+$("clear-completed").addEventListener("click", () => removeNow(completedIds(), false));
 const erroredIds = () => torrents.filter((t) => metrics(t).kind === "error").map((t) => t.id);
 $("clear-errored").addEventListener("click", () => removeNow(erroredIds(), false));
 // The menu entry already says what happens, so only a first-time user is asked.
