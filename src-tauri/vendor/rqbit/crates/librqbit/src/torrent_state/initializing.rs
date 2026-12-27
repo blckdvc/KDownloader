@@ -18,6 +18,7 @@ use crate::{
     bitv_factory::BitVFactory,
     chunk_tracker::{ChunkTracker, compute_selected_pieces},
     file_ops::FileOps,
+    storage::filesystem::FileNames,
     type_aliases::{BF, FileStorage},
 };
 
@@ -92,20 +93,24 @@ impl TorrentStateInitializing {
         self.check_running.store(false, Ordering::Release);
     }
 
+    fn file_names(&self) -> Vec<FileNames> {
+        FileNames::of_torrent(
+            &self.shared.options.output_folder,
+            &self.metadata.file_infos,
+        )
+    }
+
     /// A wanted file we hold pieces of that's gone. The storage has just recreated
     /// it empty, so being empty is the sign: a started file is always full length.
     fn missing_file(&self, have_pieces: &dyn BitV) -> Option<&std::path::Path> {
-        let folder = &self.shared.options.output_folder;
+        let names = self.file_names();
         self.metadata.file_infos.iter().enumerate().find_map(|(idx, fi)| {
             let wanted = self.only_files.as_ref().is_none_or(|o| o.contains(&idx));
             let held = have_pieces
                 .as_slice()
                 .get(fi.piece_range_usize())
                 .is_some_and(|pieces| pieces.any());
-            let empty = || {
-                std::fs::metadata(folder.join(&fi.relative_filename)).map_or(true, |m| m.len() == 0)
-            };
-            (wanted && held && !fi.attrs.padding && fi.len > 0 && empty())
+            (wanted && held && !fi.attrs.padding && fi.len > 0 && !names[idx].has_data())
                 .then_some(fi.relative_filename.as_path())
         })
     }
@@ -116,13 +121,20 @@ impl TorrentStateInitializing {
     fn remove_empty_leftovers(&self) {
         let folder = &self.shared.options.output_folder;
         let mut dirs = std::collections::BTreeSet::new();
-        for fi in self.metadata.file_infos.iter().filter(|fi| !fi.attrs.padding) {
-            let path = folder.join(&fi.relative_filename);
-            if std::fs::metadata(&path).is_ok_and(|m| m.is_file() && m.len() == 0 && fi.len > 0) {
-                let _ = std::fs::remove_file(&path);
+        for (fi, names) in self.metadata.file_infos.iter().zip(self.file_names()) {
+            if fi.attrs.padding {
+                continue;
+            }
+            for path in names.all() {
+                if std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() == 0 && fi.len > 0)
+                {
+                    let _ = std::fs::remove_file(path);
+                }
             }
             dirs.extend(
-                path.ancestors()
+                names
+                    .finished
+                    .ancestors()
                     .skip(1)
                     .take_while(|d| d.starts_with(folder))
                     .map(|d| d.to_path_buf()),
@@ -351,6 +363,7 @@ impl TorrentStateInitializing {
                         }
                     }
                 }
+                super::update_file_names(&*self.files, &self.metadata.file_infos, &chunk_tracker);
                 Ok::<_, anyhow::Error>(())
             })
             .await?;

@@ -106,6 +106,9 @@
     "Watch a folder and auto-add .torrent files": "Surveiller un dossier et ajouter automatiquement les fichiers .torrent",
     "Watch folder": "Dossier surveillé", "Category for watched": "Catégorie des fichiers surveillés", "Speed limits": "Limites de vitesse",
     "Global download (KiB/s, 0 = ∞)": "Réception globale (Kio/s, 0 = ∞)", "Global upload (KiB/s, 0 = ∞)": "Envoi global (Kio/s, 0 = ∞)",
+    "Incomplete files": "Fichiers incomplets", "Add .kdpart to the name of incomplete files": "Ajouter .kdpart au nom des fichiers incomplets",
+    "Until a file is fully downloaded, its name ends in .kdpart, so it can't be mistaken for a complete one. Files you left out of a torrent can keep it. Direct downloads don't need this: they only appear once complete.":
+      "Tant qu'un fichier n'est pas entièrement téléchargé, son nom se termine par .kdpart, pour ne pas le confondre avec un fichier complet. Les fichiers exclus d'un torrent peuvent le garder. Les téléchargements directs n'en ont pas besoin : ils n'apparaissent qu'une fois complets.",
     "Archives": "Archives", "Extract archives when a torrent finishes": "Extraire les archives quand un torrent se termine",
     "Delete archive after extraction": "Supprimer l'archive après extraction",
     "⚠︎ Deleting the archive stops the torrent from seeding: its files are gone, so KDownloader pauses it. On private trackers this can hurt your ratio.":

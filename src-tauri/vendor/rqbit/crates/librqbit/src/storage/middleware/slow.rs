@@ -113,6 +113,10 @@ impl<U: TorrentStorage> TorrentStorage for SlowStorage<U> {
         self.underlying.ensure_file_length(file_id, length)
     }
 
+    fn set_file_finished(&self, file_id: usize, finished: bool) -> anyhow::Result<()> {
+        self.underlying.set_file_finished(file_id, finished)
+    }
+
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
         anyhow::bail!("not implemented")
     }

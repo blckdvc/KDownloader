@@ -16,5 +16,6 @@ KDownloader's patches, to reapply on any update:
 - `librqbit`: `ManagedTorrentShared::ratelimits` holds each torrent's limits, shared with its live state, so they can change while it runs and survive pause/resume.
 - `librqbit`: the incoming-connection listener no longer panics when a peer is refused while its limit of pending checks is reached, and after a failed accept it waits 1 s (not 10 s) while the pending checks go on. Test: `tests/listener.rs`.
 - `librqbit`: `Session::recheck` hashes a torrent's data again and downloads what's missing or damaged. `ManagedTorrent::is_checking` tells when a check runs. A torrent paused or resumed during a check ends up as asked, and a paused check starts its progress over.
+- `librqbit`: `SessionOptions::mark_incomplete_files`, and `Session::set_mark_incomplete_files` while it runs, add `.kdpart` to the name of files that miss pieces (`storage/filesystem/names.rs`). A file is found under either name whatever the setting, and renamed when its last piece arrives, when a check ends and when the torrent pauses. `ManagedTorrent::files_on_disk` lists them.
 
 `desktop/src-tauri` is removed from the workspace members in `Cargo.toml`.

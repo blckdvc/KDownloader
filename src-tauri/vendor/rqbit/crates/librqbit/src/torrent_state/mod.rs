@@ -43,6 +43,8 @@ use crate::file_info::FileInfo;
 use crate::session::TorrentId;
 use crate::spawn_utils::BlockingSpawner;
 use crate::storage::BoxStorageFactory;
+use crate::storage::TorrentStorage;
+use crate::storage::filesystem::FileNames;
 use crate::stream_connect::StreamConnector;
 use crate::torrent_state::stats::LiveStats;
 use crate::type_aliases::FileInfos;
@@ -278,6 +280,33 @@ impl ManagedTorrent {
                 .context("error getting chunks")?)),
             _ => bail!("no chunk tracker, torrent neither paused nor live"),
         }
+    }
+
+    /// KDownloader: makes the files' names say which ones are complete.
+    pub(crate) fn update_file_names(&self) {
+        let g = self.locked.read();
+        match &g.state {
+            ManagedTorrentState::Paused(p) => {
+                update_file_names(&*p.files, &p.metadata.file_infos, &p.chunk_tracker)
+            }
+            ManagedTorrentState::Live(l) => l.update_file_names(),
+            _ => {}
+        }
+    }
+
+    /// KDownloader: the torrent's files that exist on disk, incomplete ones under the
+    /// name they have meanwhile.
+    pub fn files_on_disk(&self) -> Vec<PathBuf> {
+        let metadata = self.metadata.load();
+        let Some(metadata) = metadata.as_ref() else {
+            return Vec::new();
+        };
+        FileNames::of_torrent(self.output_folder(), &metadata.file_infos)
+            .iter()
+            .flat_map(|names| names.all())
+            .filter(|path| path.exists())
+            .map(Path::to_path_buf)
+            .collect()
     }
 
     /// Get the live state if the torrent is live.
@@ -736,6 +765,30 @@ impl ManagedTorrent {
 
         g.only_files = Some(only_files.iter().copied().collect());
         Ok(())
+    }
+}
+
+/// KDownloader: tells the storage which files are complete. One that can't be renamed
+/// keeps its name: the torrent works the same.
+pub(crate) fn update_file_names(
+    files: &dyn TorrentStorage,
+    infos: &FileInfos,
+    chunks: &ChunkTracker,
+) {
+    for (idx, fi) in infos.iter().enumerate() {
+        update_file_name(files, idx, fi, chunks);
+    }
+}
+
+pub(crate) fn update_file_name(
+    files: &dyn TorrentStorage,
+    idx: usize,
+    fi: &FileInfo,
+    chunks: &ChunkTracker,
+) {
+    let finished = fi.len == 0 || chunks.is_file_finished(fi);
+    if let Err(e) = files.set_file_finished(idx, finished) {
+        warn!("{e:#}");
     }
 }
 

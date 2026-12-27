@@ -2,6 +2,10 @@ use std::{
     fs::OpenOptions,
     io::IoSlice,
     path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
 };
 
 use anyhow::Context;
@@ -14,7 +18,7 @@ use crate::{
 
 use crate::storage::{StorageFactory, TorrentStorage};
 
-use super::opened_file::OpenedFile;
+use super::{names::FileNames, opened_file::OpenedFile};
 
 #[derive(Default, Clone, Copy)]
 pub struct FilesystemStorageFactory {}
@@ -25,11 +29,18 @@ impl StorageFactory for FilesystemStorageFactory {
     fn create(
         &self,
         shared: &ManagedTorrentShared,
-        _metadata: &TorrentMetadata,
+        metadata: &TorrentMetadata,
     ) -> anyhow::Result<FilesystemStorage> {
         Ok(FilesystemStorage {
             output_folder: shared.options.output_folder.clone(),
             opened_files: Default::default(),
+            names: FileNames::of_torrent(&shared.options.output_folder, &metadata.file_infos)
+                .into(),
+            mark_incomplete: shared
+                .session
+                .upgrade()
+                .map(|s| s.mark_incomplete_files.clone())
+                .unwrap_or_default(),
         })
     }
 
@@ -41,10 +52,12 @@ impl StorageFactory for FilesystemStorageFactory {
 pub struct FilesystemStorage {
     pub(crate) output_folder: PathBuf,
     pub(crate) opened_files: Vec<OpenedFile>,
+    names: Arc<[FileNames]>,
+    /// The session's setting, which can change while the files are open.
+    mark_incomplete: Arc<AtomicBool>,
 }
 
 impl FilesystemStorage {
-    #[allow(dead_code)]
     pub(crate) fn take_fs(&self) -> anyhow::Result<Self> {
         Ok(Self {
             opened_files: self
@@ -53,6 +66,8 @@ impl FilesystemStorage {
                 .map(|f| f.take_clone())
                 .collect::<anyhow::Result<Vec<_>>>()?,
             output_folder: self.output_folder.clone(),
+            names: self.names.clone(),
+            mark_incomplete: self.mark_incomplete.clone(),
         })
     }
 }
@@ -87,8 +102,26 @@ impl TorrentStorage for FilesystemStorage {
         return of.lock_read()?.pwrite_all_vectored(offset, bufs);
     }
 
-    fn remove_file(&self, _file_id: usize, filename: &Path) -> anyhow::Result<()> {
-        Ok(std::fs::remove_file(self.output_folder.join(filename))?)
+    fn remove_file(&self, file_id: usize, _filename: &Path) -> anyhow::Result<()> {
+        let names = self.names.get(file_id).context("no such file")?;
+        let marked = names.incomplete.as_ref().map(std::fs::remove_file);
+        match std::fs::remove_file(&names.finished) {
+            Err(e) if !matches!(marked, Some(Ok(()))) => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    fn set_file_finished(&self, file_id: usize, finished: bool) -> anyhow::Result<()> {
+        // None are open once the storage was taken.
+        let Some(file) = self.opened_files.get(file_id) else {
+            return Ok(());
+        };
+        let names = self.names.get(file_id).context("no such file")?;
+        let name = match &names.incomplete {
+            Some(marked) if !finished && self.mark_incomplete.load(Ordering::Relaxed) => marked,
+            _ => &names.finished,
+        };
+        file.rename_to(name)
     }
 
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
@@ -99,14 +132,7 @@ impl TorrentStorage for FilesystemStorage {
     }
 
     fn take(&self) -> anyhow::Result<Box<dyn TorrentStorage>> {
-        Ok(Box::new(Self {
-            opened_files: self
-                .opened_files
-                .iter()
-                .map(|f| f.take_clone())
-                .collect::<anyhow::Result<Vec<_>>>()?,
-            output_folder: self.output_folder.clone(),
-        }))
+        Ok(Box::new(self.take_fs()?))
     }
 
     fn remove_directory_if_empty(&self, path: &Path) -> anyhow::Result<()> {
@@ -128,15 +154,13 @@ impl TorrentStorage for FilesystemStorage {
         metadata: &TorrentMetadata,
     ) -> anyhow::Result<()> {
         let mut files = Vec::<OpenedFile>::new();
-        for file_details in metadata.file_infos.iter() {
-            let mut full_path = self.output_folder.clone();
-            let relative_path = &file_details.relative_filename;
-            full_path.push(relative_path);
-
+        let mark_incomplete = self.mark_incomplete.load(Ordering::Relaxed);
+        for (file_details, names) in metadata.file_infos.iter().zip(self.names.iter()) {
             if file_details.attrs.padding {
                 files.push(OpenedFile::new_dummy());
                 continue;
             };
+            let full_path = names.to_open(mark_incomplete).to_path_buf();
             std::fs::create_dir_all(full_path.parent().context("bug: no parent")?)?;
             let f = if shared.options.allow_overwrite {
                 OpenOptions::new()

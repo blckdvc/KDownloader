@@ -43,6 +43,8 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - **Per-file selection**: choose which files to download, at add time or later
 - **Per-torrent save path** and **categories / tags**, with filters in the sidebar
 - **Resume across restarts** (session persistence + fastresume)
+- **Marked incomplete files**, off by default: a torrent's files end in `.kdpart` until they're
+  complete, so Finder doesn't show them as finished
 - **Archive extraction**, off by default: a finished torrent's ZIP, 7z, RAR (multi-volume too) and
   tar archives are unpacked next to them. Deleting the archive afterwards is a separate option:
   the torrent can't seed the deleted files any more, so it's paused.

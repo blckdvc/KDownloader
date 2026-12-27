@@ -61,6 +61,8 @@ pub fn has_archives(handle: &librqbit::ManagedTorrent) -> bool {
 /// Extracts a finished torrent's archives next to them, and deletes them
 /// afterwards when asked.
 async fn unpack(shared: Shared, handle: Arc<librqbit::ManagedTorrent>, delete: bool) {
+    // A torrent counts as finished just before its last file takes its final name.
+    tokio::time::sleep(Duration::from_secs(1)).await;
     let root = handle.output_folder().to_path_buf();
     let files: Vec<PathBuf> = handle
         .with_metadata(|m| m.file_infos.iter().map(|f| root.join(&f.relative_filename)).collect::<Vec<_>>())

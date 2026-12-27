@@ -794,6 +794,8 @@ impl TorrentStateLive {
             .context("bug: pausing already paused torrent")?;
         // into_chunks() will requeue any in-flight pieces
         let chunk_tracker = piece_tracker.into_chunks();
+        // A file's last piece may have been checked just now, or the setting changed.
+        super::update_file_names(&*self.files, &self.metadata.file_infos, &chunk_tracker);
 
         Ok(TorrentStatePaused {
             shared: self.shared.clone(),
@@ -815,6 +817,14 @@ impl TorrentStateLive {
             warn!(id=self.shared.id, info_hash=?self.shared.info_hash, "there's nowhere to send fatal error, receiver is dead");
         }
         Err(res)
+    }
+
+    /// KDownloader: see `ManagedTorrent::update_file_names`.
+    pub(crate) fn update_file_names(&self) {
+        let g = self.lock_read("update_file_names");
+        if let Ok(chunks) = g.get_chunks() {
+            super::update_file_names(&*self.files, &self.metadata.file_infos, chunks);
+        }
     }
 
     pub(crate) fn update_only_files(&self, only_files: &HashSet<usize>) -> anyhow::Result<()> {
@@ -869,6 +879,13 @@ impl TorrentStateLive {
             .take_while(|(_, fi)| fi.piece_range.contains(&id.get()))
         {
             let _remaining = pieces.update_file_have_on_piece_completed(id, idx, file_info);
+        }
+
+        let chunks = locked.get_chunks()?;
+        for (idx, fi) in self.metadata.file_infos.iter().enumerate() {
+            if fi.piece_range.contains(&id.get()) && chunks.is_file_finished(fi) {
+                super::update_file_name(&*self.files, idx, fi, chunks);
+            }
         }
 
         self.streams
