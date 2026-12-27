@@ -41,6 +41,8 @@ Free and open-source 🙂 — if you feel like it, buy me a few tokens:
 - Live progress, speeds, ETA, ratio, seeds and peers (with the tracker's swarm counts)
 - **Details panel**: general info, trackers, connected peers, and per-file content
 - **Per-file selection**: choose which files to download, at add time or later
+- **Missing files**: a torrent whose files were deleted or moved stops within seconds and says so.
+  Nothing is downloaded again until you resume it; files put back are checked, then shared again
 - **Per-torrent save path** and **categories / tags**, with filters in the sidebar
 - **Resume across restarts** (session persistence + fastresume)
 - **Marked incomplete files**, off by default: a torrent's files end in `.kdpart` until they're

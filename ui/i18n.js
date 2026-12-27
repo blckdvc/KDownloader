@@ -41,6 +41,7 @@
     "All": "Tous", "Initializing": "Initialisation", "Downloading": "Téléchargement", "Seeding": "Partage",
     "Completed": "Terminé", "Paused": "En pause", "Errored": "En erreur", "Stalled": "Bloqué", "Checking": "Vérification", "Idle": "Inactif",
     "Active": "Actifs", "Inactive": "Inactifs", "Uncategorized": "Sans catégorie", "no tags": "aucune étiquette",
+    "Missing files": "Introuvable",
     "Queued": "En attente", "Waiting to retry": "Nouvel essai bientôt", "Extracting…": "Extraction…",
     "Not checked yet": "Pas encore vérifié", "Already in queue": "Déjà dans la file", "Offline": "Hors ligne",
     "Online": "En ligne", "Online (no resume)": "En ligne (sans reprise)", "Solve captcha": "Résoudre le captcha",
@@ -153,6 +154,7 @@
     "Remove selected": "Supprimer la sélection", "Add options": "Options d'ajout", "e.g. linux": "par ex. linux", "(default folder)": "(dossier par défaut)",
     "Connected seeds (seeds in the swarm, from trackers)": "Sources connectées (sources dans l'essaim, d'après les trackers)",
     "Connected peers (peers in the swarm, from trackers)": "Pairs connectés (pairs dans l'essaim, d'après les trackers)",
+    "Forget completed torrents, which stops seeding them, keeping their files": "Oublier les torrents terminés, ce qui arrête leur partage, en gardant leurs fichiers",
     "Forget errored torrents, keeping their files": "Oublier les torrents en erreur, en gardant leurs fichiers",
     "Change speed limits": "Modifier les limites de vitesse", "Reveal download folder in Finder": "Afficher le dossier de téléchargement dans le Finder",
     "Reveal in Finder": "Afficher dans le Finder",
@@ -209,6 +211,7 @@
     [/^Clipboard unavailable: (.*)$/, (e) => `Presse-papiers indisponible : ${e}`],
     [/^The update couldn't be installed: (.*)$/, (e) => `La mise à jour n'a pas pu être installée : ${e}`],
     [/^Couldn't check for updates: (.*)$/, (e) => `Impossible de rechercher les mises à jour : ${e}`],
+    [/^file missing from disk: (.*)$/, (f) => `fichier absent du disque : ${f}`],
     [/^KDownloader (\S+) is the latest version\.$/, (v) => `KDownloader ${v} est la dernière version.`],
   ];
 
