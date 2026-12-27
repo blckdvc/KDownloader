@@ -49,6 +49,7 @@ function etaText(t) {
 }
 function classify(t) {
   const st = t.stats || {};
+  if (t.checking) return "checking";
   if (t.paused) return "paused";
   if (st.error) return "error";
   if (st.finished) return st.live ? "seeding" : "completed";
@@ -58,7 +59,7 @@ function classify(t) {
   if (typeof s === "string") return s.toLowerCase();
   return "idle";
 }
-const LABEL = { downloading: "Downloading", seeding: "Seeding", completed: "Completed", paused: "Paused", error: "Errored", stalled: "Stalled", initializing: "Initializing", idle: "Idle" };
+const LABEL = { downloading: "Downloading", seeding: "Seeding", completed: "Completed", paused: "Paused", error: "Errored", stalled: "Stalled", checking: "Checking", initializing: "Initializing", idle: "Idle" };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 const toHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const fromHHMM = (s) => { const [h, m] = (s || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
@@ -121,7 +122,7 @@ function matchStatus(t, f) {
   const m = metrics(t), k = m.kind;
   switch (f) {
     case "all": return true;
-    case "downloading": return k === "downloading" || k === "initializing";
+    case "downloading": return k === "downloading" || k === "initializing" || k === "checking";
     case "seeding": return k === "seeding";
     case "completed": return k === "completed" || k === "seeding";
     case "paused": return k === "paused";
@@ -320,6 +321,7 @@ $("tbody").addEventListener("contextmenu", (e) => {
     { key: "⌘/", label: `▶ Resume ${ids.length} torrents`, act: () => forSelected("resume_torrent", pickedIds(canResume, ids)) },
     { key: "⌘.", label: `⏸ Pause ${ids.length} torrents`, act: () => forSelected("pause_torrent", pickedIds(canPause, ids)) },
     { label: `📡 Force re-announce ${ids.length} torrents`, act: () => forSelected("reannounce", ids) },
+    { label: `🔍 Force re-check ${ids.length} torrents`, act: () => forSelected("recheck_torrent", ids) },
     { key: "⇧⌘L", label: `⚡ Speed limits for ${ids.length} torrents…`, act: () => openTorrentLimits(ids) },
     { sep: true },
     { key: "⌫", label: `✕ Remove ${ids.length} torrents (keep files)`, act: () => removeNow(ids, false) },
@@ -329,6 +331,7 @@ $("tbody").addEventListener("contextmenu", (e) => {
       ? { key: "⌘/", label: metrics(t).st.error ? "▶ Resume (downloads what's missing)" : "▶ Resume", act: () => invoke("resume_torrent", { id }).then(refresh).catch(showError) }
       : { key: "⌘.", label: "⏸ Pause", act: () => invoke("pause_torrent", { id }).then(refresh).catch(showError) },
     { label: "📡 Force re-announce (reconnect peers)", act: () => invoke("reannounce", { id }).then(refresh).catch(showError) },
+    { label: "🔍 Force re-check (downloads what's missing)", act: () => invoke("recheck_torrent", { id }).then(refresh).catch(showError) },
     { key: "⇧⌘L", label: `⚡ Speed limits…${t.down_kbps || t.up_kbps ? ` (${limitText(t)})` : ""}`, act: () => openTorrentLimits([id]) },
     { key: "⌘R", label: "📂 Open destination folder", act: () => t.output_folder && invoke("reveal_path", { path: t.output_folder }).catch(showError) },
     { key: "⌘I", label: "ⓘ Details / category…", act: () => { selectTorrent(id); showDetails(true); } },
@@ -454,6 +457,7 @@ onMenu("torrent", {
   reveal: revealSelected,
   limits: () => openTorrentLimits([...selectedIds]),
   reannounce: () => forSelected("reannounce", [...selectedIds]),
+  recheck: () => forSelected("recheck_torrent", [...selectedIds]),
   details: () => showDetails($("detail").hidden),
   remove: () => openRemoveModal(),
   "remove-trash": () => selectedIds.size && confirmTrash([...selectedIds]),

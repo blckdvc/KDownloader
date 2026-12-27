@@ -101,6 +101,13 @@ async fn unpack(shared: Shared, handle: Arc<librqbit::ManagedTorrent>, delete: b
     }
 }
 
+/// Whether a torrent is complete, or None while its files are being checked: a
+/// complete one that's re-checked hasn't just finished downloading.
+fn completion(handle: &librqbit::ManagedTorrent) -> Option<bool> {
+    let checking = handle.with_state(|s| matches!(s, librqbit::ManagedTorrentState::Initializing(_)));
+    (!checking).then(|| handle.stats_brief().finished)
+}
+
 /// Watches for torrents that finish downloading during this session. One that
 /// was already complete when first seen is left alone, so turning the setting
 /// on doesn't unpack every old torrent.
@@ -108,9 +115,9 @@ pub async fn run(shared: Shared) {
     let mut finished: HashMap<String, bool> = HashMap::new();
     loop {
         tokio::time::sleep(Duration::from_secs(3)).await;
-        let now: Vec<(String, bool, Arc<librqbit::ManagedTorrent>)> = shared.session().with_torrents(|it| {
-            it.map(|(_, h)| (format!("{:?}", h.info_hash()), h.stats_brief().finished, h.clone())).collect()
-        });
+        let now: Vec<(String, Option<bool>, Arc<librqbit::ManagedTorrent>)> = shared
+            .session()
+            .with_torrents(|it| it.map(|(_, h)| (format!("{:?}", h.info_hash()), completion(h), h.clone())).collect());
         let (extract, delete) = shared
             .settings
             .lock()
@@ -118,6 +125,9 @@ pub async fn run(shared: Shared) {
             .unwrap_or_default();
         let mut seen = HashMap::with_capacity(now.len());
         for (hash, done, handle) in now {
+            let Some(done) = done.or_else(|| finished.get(&hash).copied()) else {
+                continue;
+            };
             if done && finished.get(&hash) == Some(&false) {
                 // A torrent marked from its menu is extracted, then cleaned up, on its own.
                 let marked = shared.meta.lock().is_ok_and(|m| m.get(&hash).is_some_and(|t| t.delete_archive));

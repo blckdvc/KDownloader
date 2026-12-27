@@ -39,7 +39,7 @@
     "Download": "Réception", "Upload": "Envoi", "Server": "Serveur",
     // Statuses
     "All": "Tous", "Initializing": "Initialisation", "Downloading": "Téléchargement", "Seeding": "Partage",
-    "Completed": "Terminé", "Paused": "En pause", "Errored": "En erreur", "Stalled": "Bloqué", "Idle": "Inactif",
+    "Completed": "Terminé", "Paused": "En pause", "Errored": "En erreur", "Stalled": "Bloqué", "Checking": "Vérification", "Idle": "Inactif",
     "Active": "Actifs", "Inactive": "Inactifs", "Uncategorized": "Sans catégorie", "no tags": "aucune étiquette",
     "Queued": "En attente", "Waiting to retry": "Nouvel essai bientôt", "Extracting…": "Extraction…",
     "Not checked yet": "Pas encore vérifié", "Already in queue": "Déjà dans la file", "Offline": "Hors ligne",
@@ -51,6 +51,7 @@
     // Context menus
     "▶ Resume": "▶ Reprendre", "▶ Resume (downloads what's missing)": "▶ Reprendre (télécharge ce qui manque)",
     "⏸ Pause": "⏸ Suspendre", "📡 Force re-announce (reconnect peers)": "📡 Forcer la réannonce (reconnecte les pairs)",
+    "🔍 Force re-check (downloads what's missing)": "🔍 Forcer la revérification (télécharge ce qui manque)",
     "⚡ Speed limits…": "⚡ Limites de vitesse…", "📂 Open destination folder": "📂 Ouvrir le dossier de destination",
     "ⓘ Details / category…": "ⓘ Détails / catégorie…", "📋 Copy info hash": "📋 Copier l'info hash",
     "✕ Remove (keep files)": "✕ Supprimer (garder les fichiers)", "🗑 Remove + move files to Trash": "🗑 Supprimer et mettre les fichiers à la corbeille",
@@ -174,6 +175,7 @@
     [/^▶ Resume (\d+) torrents$/, (n) => `▶ Reprendre ${n} torrents`],
     [/^⏸ Pause (\d+) torrents$/, (n) => `⏸ Suspendre ${n} torrents`],
     [/^📡 Force re-announce (\d+) torrents$/, (n) => `📡 Forcer la réannonce de ${n} torrents`],
+    [/^🔍 Force re-check (\d+) torrents$/, (n) => `🔍 Forcer la revérification de ${n} torrents`],
     [/^⚡ Speed limits for (\d+) torrents…$/, (n) => `⚡ Limites de vitesse de ${n} torrents…`],
     [/^✕ Remove (\d+) torrents \(keep files\)$/, (n) => `✕ Supprimer ${n} torrents (garder les fichiers)`],
     [/^🗑 Remove (\d+) torrents \+ move files to Trash$/, (n) => `🗑 Supprimer ${n} torrents et mettre les fichiers à la corbeille`],

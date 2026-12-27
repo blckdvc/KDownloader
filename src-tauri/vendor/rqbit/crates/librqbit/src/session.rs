@@ -1661,7 +1661,7 @@ impl Session {
         )
     }
 
-    async fn try_update_persistence_metadata(&self, handle: &ManagedTorrentHandle) {
+    pub(crate) async fn try_update_persistence_metadata(&self, handle: &ManagedTorrentHandle) {
         if let Some(p) = self.persistence.as_ref()
             && let Err(e) = p.update_metadata(handle.id(), handle).await
         {
@@ -1678,6 +1678,17 @@ impl Session {
     pub async fn unpause(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
         let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
         handle.start(peer_rx, false)?;
+        self.try_update_persistence_metadata(handle).await;
+        Ok(())
+    }
+
+    /// KDownloader: see `ManagedTorrent::recheck`.
+    pub async fn recheck(self: &Arc<Self>, handle: &ManagedTorrentHandle) -> anyhow::Result<()> {
+        if handle.is_checking() {
+            return Ok(());
+        }
+        let peer_rx = self.make_peer_rx_managed_torrent(handle, true);
+        handle.recheck(peer_rx)?;
         self.try_update_persistence_metadata(handle).await;
         Ok(())
     }
