@@ -336,6 +336,38 @@ impl ManagedTorrent {
         g.state = ManagedTorrentState::Error(error)
     }
 
+    /// KDownloader: a wanted file of a running torrent that's gone from the disk. We'd
+    /// otherwise go on sharing it, or writing to it, through the handle we have open.
+    /// Blocks on the disk.
+    pub fn missing_file(&self) -> Option<PathBuf> {
+        let live = self.live()?;
+        let only_files = self.only_files();
+        let metadata = self.metadata.load_full()?;
+        metadata
+            .file_infos
+            .iter()
+            .enumerate()
+            .find(|(idx, fi)| {
+                let wanted = only_files.as_ref().is_none_or(|o| o.contains(idx));
+                wanted && fi.len > 0 && live.files.is_file_missing(*idx)
+            })
+            .map(|(_, fi)| fi.relative_filename.clone())
+    }
+
+    /// KDownloader: puts a running torrent in error if one of its files is gone, and
+    /// tells whether it did. Resuming it checks its files again. Blocks on the disk.
+    pub fn stop_if_file_missing(&self) -> bool {
+        let Some(file) = self.missing_file() else {
+            return false;
+        };
+        // Same words as when the file is found missing on start.
+        self.stop_with_error(anyhow::anyhow!(
+            "file missing from disk: {}",
+            file.display()
+        ));
+        true
+    }
+
     /// peer_rx: the peer stream. If start_paused=false, must be set.
     /// start_paused: if set, the torrent will initialize (check file integrity), but will not start
     pub(crate) fn start(

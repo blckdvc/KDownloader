@@ -896,6 +896,35 @@ async fn scheduler_loop(shared: Shared) {
     }
 }
 
+/// How often the files of running torrents are looked for on disk.
+const MISSING_FILES_EVERY: Duration = Duration::from_secs(10);
+
+/// Stops the torrents whose files the user deleted or moved: open files stay
+/// readable, so they would be shared until the app quits, and keep their disk
+/// space. Nothing is downloaded again until the user resumes the torrent.
+async fn missing_files_loop(shared: Shared) {
+    loop {
+        tokio::time::sleep(MISSING_FILES_EVERY).await;
+        let session = shared.session();
+        let _ = tokio::task::spawn_blocking(move || stop_torrents_missing_files(&session)).await;
+    }
+}
+
+fn stop_torrents_missing_files(session: &Session) {
+    let handles: Vec<_> = session.with_torrents(|it| it.map(|(_, h)| h.clone()).collect());
+    let suspects: Vec<_> = handles.into_iter().filter(|h| h.missing_file().is_some()).collect();
+    if suspects.is_empty() {
+        return;
+    }
+    // Looked for twice: a program that saves a file may replace it, leaving none for an instant.
+    std::thread::sleep(Duration::from_secs(1));
+    for handle in suspects {
+        if handle.stop_if_file_missing() {
+            tracing::warn!("torrent {} stopped: its files are gone", handle.name().unwrap_or_default());
+        }
+    }
+}
+
 /// Accumulates and persists each torrent's uploaded bytes so the ratio
 /// survives restarts (librqbit only tracks the current session).
 async fn upload_accounting_loop(shared: Shared) {
@@ -1236,6 +1265,7 @@ pub fn run() {
             tauri::async_runtime::spawn(log_trim_loop(log_file));
             tauri::async_runtime::spawn(scheduler_loop(shared.clone()));
             tauri::async_runtime::spawn(upload_accounting_loop(shared.clone()));
+            tauri::async_runtime::spawn(missing_files_loop(shared.clone()));
             tauri::async_runtime::spawn(unpack::run(shared.clone()));
             shared.restart_upnp();
             tray::apply(app.handle(), tray_icon);
@@ -1449,6 +1479,60 @@ mod missing_file_tests {
         let handle = session.get(id).unwrap();
         session.unpause(&handle).await.unwrap();
         assert!(wait_for(&session, id, |s| matches!(s, ManagedTorrentState::Live(_))).await);
+        session.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_file_that_goes_while_seeding_stops_the_torrent() {
+        let (dir, session, id) = restarted("seeding", false).await;
+        let is_live = |s: &ManagedTorrentState| matches!(s, ManagedTorrentState::Live(_));
+        assert!(wait_for(&session, id, is_live).await);
+        let handle = session.get(id).unwrap();
+        assert!(handle.stats().finished);
+        let look = || {
+            let session = session.clone();
+            tokio::task::spawn_blocking(move || super::stop_torrents_missing_files(&session))
+        };
+        look().await.unwrap();
+        assert!(handle.with_state(is_live), "an intact torrent was stopped");
+
+        // As the Trash does: the open file is still readable, elsewhere.
+        let (file, trash) = (dir.join("data.bin"), dir.join("trashed.bin"));
+        std::fs::rename(&file, &trash).unwrap();
+        look().await.unwrap();
+        let stats = handle.stats();
+        assert_eq!(stats.error.as_deref(), Some("file missing from disk: data.bin"));
+        assert!(stats.live.is_none() && !stats.finished);
+        assert!(!file.exists(), "the deleted file came back");
+
+        // Put back, it's shared again once the user resumes.
+        std::fs::rename(&trash, &file).unwrap();
+        session.unpause(&handle).await.unwrap();
+        assert!(wait_for(&session, id, is_live).await);
+        assert!(handle.stats().finished);
+
+        // Deleted for good this time.
+        std::fs::remove_file(&file).unwrap();
+        look().await.unwrap();
+        assert!(handle.stats().error.is_some());
+        session.stop().await;
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn an_unselected_or_paused_file_may_go() {
+        let (dir, session, id) = restarted("unwanted", false).await;
+        let is_live = |s: &ManagedTorrentState| matches!(s, ManagedTorrentState::Live(_));
+        assert!(wait_for(&session, id, is_live).await);
+        let handle = session.get(id).unwrap();
+        std::fs::remove_file(dir.join("data.bin")).unwrap();
+        assert!(handle.missing_file().is_some());
+        session.update_only_files(&handle, &Default::default()).await.unwrap();
+        assert_eq!(handle.missing_file(), None);
+        session.update_only_files(&handle, &[0].into()).await.unwrap();
+        session.pause(&handle).await.unwrap();
+        assert_eq!(handle.missing_file(), None);
         session.stop().await;
         let _ = std::fs::remove_dir_all(dir);
     }

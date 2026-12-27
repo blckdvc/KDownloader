@@ -82,6 +82,10 @@ impl TorrentStorage for MmapFilesystemStorage {
         self.fs.remove_directory_if_empty(path)
     }
 
+    fn is_file_missing(&self, file_id: usize) -> bool {
+        self.fs.is_file_missing(file_id)
+    }
+
     fn ensure_file_length(&self, file_id: usize, len: u64) -> anyhow::Result<()> {
         self.fs.ensure_file_length(file_id, len)
     }

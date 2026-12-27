@@ -130,6 +130,10 @@ impl<U: TorrentStorage> TorrentStorage for WriteThroughCacheStorage<U> {
         self.underlying.remove_directory_if_empty(path)
     }
 
+    fn is_file_missing(&self, file_id: usize) -> bool {
+        self.underlying.is_file_missing(file_id)
+    }
+
     fn init(
         &mut self,
         shared: &ManagedTorrentShared,
