@@ -64,6 +64,25 @@ const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<
 const toHHMM = (m) => `${String(Math.floor(m / 60)).padStart(2, "0")}:${String(m % 60).padStart(2, "0")}`;
 const fromHHMM = (s) => { const [h, m] = (s || "0:0").split(":").map(Number); return (h || 0) * 60 + (m || 0); };
 
+// Rounded down, so that 100% only shows once nothing is missing.
+const pctText = (m) => `${(Math.floor(m.pct * 10 + 1e-9) / 10).toFixed(1)}%`;
+
+// "Stalled": incomplete, not paused, and no data coming in. It starts when no peer is
+// left, or after a minute without data from the connected ones, and only ends when data
+// arrives: peers that come and go with nothing to give don't switch the status.
+const STALL_AFTER_MS = 60_000;
+const flow = new Map(); // info hash -> { done, since, stalled }
+function isStalled(hash, done, dl, peers, now = Date.now()) {
+  const f = flow.get(hash);
+  if (!f || dl > 0 || done !== f.done) {
+    const stalled = dl === 0 && peers === 0;
+    flow.set(hash, { done, since: now, stalled });
+    return stalled;
+  }
+  f.stalled ||= peers === 0 || now - f.since >= STALL_AFTER_MS;
+  return f.stalled;
+}
+
 // Each refresh brings new objects, so a result lasts exactly one refresh.
 const metricsCache = new WeakMap();
 function metrics(t) {
@@ -82,12 +101,10 @@ function computeMetrics(t) {
   const ratio = done > 0 ? up / done : up > 0 ? Infinity : 0;
   const etaSec = !t.paused && dl > 0 && total > done ? (total - done) / dl : st.finished ? -1 : Infinity;
   let kind = classify(t);
-  // "Stalled": incomplete, not paused, but going nowhere (no peers, no speed).
-  // On a dead/private swarm this is the tell-tale of missing/corrupt data to
-  // clean up — flagged red alongside hard errors.
-  if ((kind === "downloading" || kind === "idle") && !t.paused && !st.finished && pct < 100 && peers === 0 && dl === 0) {
-    kind = "stalled";
-  }
+  // Flagged like hard errors, as missing or damaged data often shows this way.
+  if (kind === "downloading" || kind === "idle") {
+    if (isStalled(t.info_hash, done, dl, peers)) kind = "stalled";
+  } else flow.delete(t.info_hash);
   // Files deleted or moved since: resuming downloads them again, or finds them if put back.
   const label = /^file missing from disk/.test(st.error || "") ? "Missing files" : LABEL[kind] || kind;
   return { st, live, snap, ps, label, total, done, up, dl, ul, pct, peers, swarm, seeds, leechers, ratio, etaSec, kind };
@@ -208,7 +225,7 @@ function renderTable() {
     return { id: t.id, cls, html: `
       <td class="col-name" title="${esc(t.name)}">${esc(t.name)}${cat}</td>
       <td class="num">${bytes(m.total)}</td>
-      <td><span class="pbar"><span style="width:${m.pct}%"></span><em>${m.pct.toFixed(1)}%</em></span></td>
+      <td><span class="pbar"><span style="width:${m.pct}%"></span><em>${pctText(m)}</em></span></td>
       <td><span class="st"${m.st.error ? ` title="${esc(m.st.error)}"` : ""}>${m.label}</span></td>
       <td class="num">${swarmCell(m.seeds, t.tracker_seeds)}</td>
       <td class="num">${swarmCell(m.leechers, t.tracker_peers)}</td>
@@ -532,7 +549,8 @@ function renderGeneral() {
     <dt>Name</dt><dd>${esc(t.name)}</dd>
     <dt>Status</dt><dd>${m.label}</dd>
     ${m.st.error ? `<dt>Error</dt><dd class="err-text">${esc(m.st.error)}</dd>` : ""}
-    <dt>Size</dt><dd>${bytes(m.done)} / ${bytes(m.total)} (${m.pct.toFixed(1)}%)</dd>
+    <dt>Size</dt><dd>${bytes(m.done)} / ${bytes(m.total)} (${pctText(m)})</dd>
+    ${m.total > m.done ? `<dt>Missing</dt><dd>${bytes(m.total - m.done)}</dd>` : ""}
     <dt>Download / Upload</dt><dd>↓ ${m.dl > 0 ? bytes(m.dl) + "/s" : "—"} · ↑ ${m.ul > 0 ? bytes(m.ul) + "/s" : "—"}</dd>
     <dt>Downloaded / Uploaded</dt><dd>${bytes(m.done)} / ${bytes(m.up)}</dd>
     <dt>Ratio</dt><dd>${ratio}</dd>
@@ -728,6 +746,8 @@ async function refresh() {
   if (refreshing) return;
   refreshing = true;
   try { torrents = await invoke("list_torrents"); } catch (e) { showError(e); return; } finally { refreshing = false; }
+  const hashes = new Set(torrents.map((t) => t.info_hash));
+  for (const h of flow.keys()) if (!hashes.has(h)) flow.delete(h); // removed torrents
   // The Bandwidth tab reads `torrents`, so only the drawing is skipped when hidden.
   if ($("view-torrent").hidden) return;
   if (selectedId != null && !torrents.some((t) => t.id === selectedId)) { selectedId = null; loadTab(); }
