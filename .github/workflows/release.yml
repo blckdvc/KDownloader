@@ -47,8 +47,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        # macos-latest is an Apple Silicon (arm64) runner.
-        platform: [macos-latest, windows-latest, ubuntu-22.04]
+        # Intel machines build the Apple Silicon app: GitHub often has no arm64
+        # one free, and then cancels the job.
+        platform: [macos-15-intel, windows-latest, ubuntu-22.04]
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
@@ -61,6 +62,8 @@ jobs:
 
       - name: Set up Rust
         uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin' || '' }}
 
       - name: Cache cargo build
         uses: Swatinem/rust-cache@v2
@@ -81,6 +84,7 @@ jobs:
           # Not to create a release, since releaseId is set: the update
           # addresses in latest.json are built from it.
           tagName: ${{ github.ref_name }}
+          args: ${{ runner.os == 'macOS' && '--target aarch64-apple-darwin' || '' }}
 
       - name: Attach the macOS signing script
         if: runner.os == 'macOS'
